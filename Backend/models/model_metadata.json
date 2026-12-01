@@ -1,8 +1,8 @@
 {
-  "model_type": "random_forest",
+  "model_type": "logistic_regression",
+  "model_file": "logistic_regression.joblib",
   "feature_method": "ORB",
-  "n_estimators": 200,
-  "max_depth": 10,
+  "calibrated": true,
   "n_features": 8,
   "feature_names": [
     "ransac_inlier_ratio",
@@ -14,7 +14,7 @@
     "glcm_similarity",
     "glcm_distance"
   ],
-  "created_at": "2026-08-21T22:15:19.244602",
+  "created_at": "2026-12-01T23:44:02.965802",
   "decision_thresholds": {
     "verification_threshold": 0.85,
     "genuine_threshold": 0.85,

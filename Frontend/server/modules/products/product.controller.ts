@@ -1,12 +1,13 @@
+// server/modules/products/product.controller.ts
 import { Router, Request, Response, NextFunction } from 'express';
 import { ProductService } from './product.service';
+import { ArtisanService } from '../artisans/artisan.service';
 import { VerificationService } from '../verification/verification.service';
 import { extractStructuredCraftData } from '../ai/gemini.service';
 import { validate } from '../../middleware/validate';
 import { createProductSchema, updateProductSchema, aiExtractSchema } from './product.schema';
 import { requireAuth, requireRole } from '../../middleware/rbacGuard';
 import { sendSuccess, sendError } from '../../utils/responseEnvelope';
-import { db } from '../../config/supabase';
 import { ERROR_CODES } from '../../config/constants';
 
 export const productRouter = Router();
@@ -29,12 +30,12 @@ productRouter.post(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       if (req.user?.role === 'ARTISAN') {
-        const artisan = db.artisans.get(req.user.id);
+        const artisan = await ArtisanService.getArtisanById(req.user.id);
         if (!artisan || artisan.verificationStatus !== 'VERIFIED' || !artisan.kalakritiArtisanId) {
           return sendError(
-            res, 
-            ERROR_CODES.FORBIDDEN, 
-            `Product registration is blocked. Artisan status is '${artisan?.verificationStatus || 'UNVERIFIED'}'. Cooperative/Guild approval and Kalakriti Artisan ID required.`, 
+            res,
+            ERROR_CODES.FORBIDDEN,
+            `Product registration is blocked. Artisan status is '${artisan?.verificationStatus || 'UNVERIFIED'}'. Cooperative/Guild approval and Kalakriti Artisan ID required.`,
             403
           );
         }
@@ -43,7 +44,7 @@ productRouter.post(
       const draft = await extractStructuredCraftData(text, audioBase64, audioMimeType);
       return sendSuccess(res, {
         draft,
-        notice: 'AI-assisted draft extracted. Please review and modify any details before finalizing registration.'
+        notice: 'AI-assisted draft extracted. Please review and modify any details before finalizing registration.',
       });
     } catch (err) {
       next(err);
@@ -86,6 +87,25 @@ productRouter.post(
     try {
       const product = await ProductService.createProduct(req.body, req.user!);
       return sendSuccess(res, product, 201);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// POST /api/products/:id/activate-roi - Enroll live captured ROI texture from Step 7 dual-scan
+productRouter.post(
+  '/:id/activate-roi',
+  requireAuth,
+  requireRole(['ARTISAN', 'COOPERATIVE', 'ADMIN']),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { roiImageUrl } = req.body;
+      if (!roiImageUrl) {
+        return sendError(res, ERROR_CODES.VALIDATION_ERROR, 'roiImageUrl is required.', 400);
+      }
+      const updated = await ProductService.activateRoi(req.params.id, roiImageUrl, req.user!);
+      return sendSuccess(res, updated);
     } catch (err) {
       next(err);
     }

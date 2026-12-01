@@ -214,6 +214,159 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isPhysicalMatchOpen, setIsPhysicalMatchOpen] = useState<boolean>(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
+  // Hydrate live state from backend /api/* (preserving fallback mock data if offline)
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const { api } = await import('../services/api');
+        const [backendArtisans, backendProducts] = await Promise.all([
+          api.artisans.list().catch(() => []),
+          api.products.list().catch(() => [])
+        ]);
+
+        if (cancelled) return;
+
+        if (Array.isArray(backendArtisans) && backendArtisans.length > 0) {
+          setArtisans(prev => {
+            const mapped: ArtisanProfile[] = backendArtisans.map((a: any) => ({
+              id: a.id,
+              name: a.fullName,
+              email: a.email,
+              avatar: a.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(a.fullName || 'Artisan')}&background=5D634C&color=fff`,
+              title: `Master ${(a.craftSpecialties && a.craftSpecialties[0]) || 'Craft'} Artisan`,
+              bio: a.bio || '',
+              location: a.clusterName || `${a.district}, ${a.regionState}`,
+              district: a.district || 'Craft District',
+              state: a.regionState || 'India',
+              cooperativeName: a.cooperativeName || 'Artisan Guild',
+              cooperativeId: a.cooperativeId || '',
+              experienceYears: Number(a.experienceYears || 1),
+              craftTradition: Array.isArray(a.craftSpecialties) ? a.craftSpecialties.join(', ') : '',
+              phone: a.phoneNumber || '',
+              verifiedAt: a.createdAt ? String(a.createdAt).split('T')[0] : '',
+              totalProducts: 0,
+              totalPayouts: '₹0',
+              rating: 5.0,
+              kalakritiArtisanId: a.kalakritiArtisanId,
+              verificationStatus: a.verificationStatus
+            }));
+            const byId = new Map(mapped.map(m => [m.id, m]));
+            const extras = prev.filter(p => !byId.has(p.id));
+            return [...mapped, ...extras];
+          });
+        }
+
+        if (Array.isArray(backendProducts) && backendProducts.length > 0) {
+          setProducts(prev => {
+            const byCode = new Map(prev.map(p => [p.productId, p]));
+            const merged = [...prev];
+            for (const bp of backendProducts) {
+              const code = bp.productId || bp.productCode;
+              if (!code) continue;
+              if (!byCode.has(code)) {
+                merged.unshift({
+                  ...(prev[0] || ({} as ProductPassport)),
+                  id: bp.id,
+                  productId: code,
+                  name: bp.title,
+                  craftCategory: bp.craftType,
+                  productType: bp.craftType,
+                  description: bp.description || '',
+                  materials: Array.isArray(bp.materials) ? bp.materials.map((m: any) => m.name || m) : [],
+                  techniques: [bp.technique || 'Traditional Handcrafting'],
+                  creationDate: bp.creationDate || new Date().toISOString().split('T')[0],
+                  primaryImage: bp.primaryImageUrl || prev[0]?.primaryImage || '',
+                  verificationUrl: bp.verificationUrl,
+                  qrCodeDataUrl: bp.qrCodeDataUrl,
+                  fingerprintImageDataUrl: bp.fingerprintImageDataUrl,
+                  status: bp.status === 'DISPUTED' ? 'flagged' : bp.status === 'DRAFT' ? 'pending' : 'verified'
+                });
+              } else {
+                const idx = merged.findIndex(p => p.productId === code);
+                if (idx >= 0) {
+                  merged[idx] = {
+                    ...merged[idx],
+                    id: bp.id || merged[idx].id,
+                    verificationUrl: bp.verificationUrl || merged[idx].verificationUrl,
+                    qrCodeDataUrl: bp.qrCodeDataUrl || merged[idx].qrCodeDataUrl,
+                    fingerprintImageDataUrl: bp.fingerprintImageDataUrl || merged[idx].fingerprintImageDataUrl
+                  };
+                }
+              }
+            }
+            return merged;
+          });
+        }
+
+        if (authToken) {
+          const [backendAlerts, backendDisputes] = await Promise.all([
+            api.counterfeit.listAlerts().catch(() => []),
+            api.disputes.list().catch(() => [])
+          ]);
+          if (cancelled) return;
+          if (Array.isArray(backendAlerts) && backendAlerts.length > 0) {
+            setAlerts(prev => {
+              const seen = new Set(prev.map(a => a.id));
+              const mapped: CounterfeitAlert[] = backendAlerts
+                .filter((fa: any) => !seen.has(fa.id))
+                .map((fa: any) => ({
+                  id: fa.id,
+                  alertCode: fa.id.slice(0, 8).toUpperCase(),
+                  listingNumber: fa.listingId || fa.id,
+                  productId: fa.product?.productId || fa.productId || 'UNKNOWN',
+                  productName: fa.product?.title || fa.listing?.scrapedTitle || 'Flagged Craft Item',
+                  riskPercentage: Math.round((Number(fa.aiRiskScore || 0.5)) * 100),
+                  riskLevel: fa.aiRiskLevel === 'CRITICAL' || fa.aiRiskLevel === 'HIGH' ? 'high' : fa.aiRiskLevel === 'MEDIUM' ? 'medium' : 'low',
+                  reasons: fa.detectedReasons || [],
+                  detectedUrl: fa.listing?.externalUrl || '',
+                  priceAnomaly: fa.evidencePayload?.priceDiscrepancyPercent ? `${fa.evidencePayload.priceDiscrepancyPercent}%` : 'Anomaly',
+                  imageSimilarity: Math.round((Number(fa.evidencePayload?.visualSimilarityScore || 0.8)) * 100),
+                  passportReused: Boolean(fa.evidencePayload?.passportReuseDetected),
+                  sellerMismatch: Boolean(fa.evidencePayload?.unauthorizedSeller),
+                  reportedDate: fa.createdAt ? String(fa.createdAt).split('T')[0] : new Date().toISOString().split('T')[0],
+                  status: fa.humanReviewStatus === 'RESOLVED' || fa.humanReviewStatus === 'FALSE_POSITIVE' ? 'resolved' : 'investigating',
+                  originalArtisan: 'Registered GI Artisan',
+                  suspectedSeller: fa.listing?.claimedSellerName || 'Unverified Seller',
+                  platform: fa.listing?.platformName || 'Physical Scan'
+                }));
+              return mapped.length > 0 ? [...mapped, ...prev] : prev;
+            });
+          }
+          if (Array.isArray(backendDisputes) && backendDisputes.length > 0) {
+            setDisputes(prev => {
+              const seen = new Set(prev.map(d => d.id));
+              const mapped: DisputeCase[] = backendDisputes
+                .filter((d: any) => !seen.has(d.id))
+                .map((d: any) => ({
+                  id: d.id,
+                  disputeCode: `DISP-${d.id.slice(0, 4).toUpperCase()}`,
+                  productId: d.productId,
+                  productName: d.productId,
+                  buyerName: d.initiatorName || 'Buyer',
+                  buyerComplaint: d.description,
+                  artisanName: 'Master Artisan',
+                  cooperativeName: 'Affiliated Guild',
+                  aiRiskScore: 70,
+                  evidenceList: d.evidenceUrls || [],
+                  filingDate: d.createdAt ? String(d.createdAt).split('T')[0] : new Date().toISOString().split('T')[0],
+                  status: d.status === 'RESOLVED_VALID' ? 'approved_authentic' : d.status === 'RESOLVED_REJECTED' ? 'confirmed_counterfeit' : 'open',
+                  assignedAuditor: 'Cooperative Verifier',
+                  verdictNotes: d.resolutionNotes
+                }));
+              return mapped.length > 0 ? [...mapped, ...prev] : prev;
+            });
+          }
+        }
+      } catch {
+        // Offline fallback preserves mockData/localStorage
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken]);
+
   // Sync to local storage
   useEffect(() => {
     try {
@@ -497,9 +650,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const activeProduct = products.find(p => p.productId === activeProductId) || products[0];
 
   const registerNewProduct = (data: Partial<ProductPassport>): ProductPassport => {
-    const newIdCode = `CRAFT-00${124 + products.length}`;
+    const newIdCode = data.productId || `CRAFT-00${124 + products.length}`;
     const newProduct: ProductPassport = {
-      id: `prod-${Date.now()}`,
+      id: data.id || `prod-${Date.now()}`,
       productId: newIdCode,
       name: data.name || "Handcrafted Heritage Piece",
       craftCategory: data.craftCategory || "Traditional Handcraft",
@@ -592,6 +745,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const approveProductVerification = (productId: string, notes?: string) => {
+    const target = products.find(p => p.productId === productId || p.id === productId);
+    if (target) {
+      import('../services/api')
+        .then(({ api }) => api.verification.verifyProduct(target.id || productId, 'APPROVED', notes))
+        .catch((err) => console.warn('Backend product verify sync notice:', err));
+    }
     setProducts(prev => prev.map(p => {
       if (p.productId === productId) {
         return {
@@ -634,6 +793,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const rejectProductVerification = (productId: string, reason?: string) => {
+    const target = products.find(p => p.productId === productId || p.id === productId);
+    if (target) {
+      import('../services/api')
+        .then(({ api }) => api.verification.verifyProduct(target.id || productId, 'REJECTED', reason))
+        .catch((err) => console.warn('Backend product reject sync notice:', err));
+    }
     setProducts(prev => prev.map(p => {
       if (p.productId === productId) {
         return {
@@ -676,6 +841,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const resolveAlert = (alertId: string) => {
+    import('../services/api')
+      .then(({ api }) => api.counterfeit.reviewAlert(alertId, 'RESOLVED', 'Legal takedown notice dispatched'))
+      .catch((err) => console.warn('Backend alert review sync notice:', err));
     setAlerts(prev => prev.map(a => a.id === alertId ? { ...a, status: 'resolved' as const } : a));
     showNotification(`Alert ${alertId} marked as resolved.`, 'success');
   };
@@ -686,6 +854,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     verdictNotes?: string,
     auditorName?: string
   ) => {
+    import('../services/api')
+      .then(({ api }) =>
+        api.disputes.resolve(
+          disputeId,
+          resolution === 'approved_authentic' ? 'RESOLVED_VALID' : 'RESOLVED_REJECTED',
+          verdictNotes || resolution
+        )
+      )
+      .catch((err) => console.warn('Backend dispute resolve sync notice:', err));
     const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
     setDisputes(prev => prev.map(d => {
       if (d.id === disputeId) {
@@ -781,6 +958,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     setDisputes(prev => [newDispute, ...prev]);
+    const matchedProd = products.find(p => p.productId === (data.productId || 'CRAFT-00124') || p.id === data.productId);
+    import('../services/api')
+      .then(({ api }) =>
+        api.disputes.create({
+          productId: matchedProd?.id || data.productId || 'aaaa1111-1111-4111-8111-111111111111',
+          reason: 'COUNTERFEIT_CLAIM',
+          description: newDispute.buyerComplaint || 'Counterfeit claim filed.',
+          evidenceUrls: []
+        })
+      )
+      .then((created) => {
+        if (created?.id) {
+          setDisputes(prev => prev.map(d => (d.id === newDispute.id ? { ...d, id: created.id } : d)));
+        }
+      })
+      .catch((err) => console.warn('Backend dispute create sync notice:', err));
     showNotification(`New Dispute Case ${disputeCode} registered in Tribunal Registry!`, 'success');
     return newDispute;
   };

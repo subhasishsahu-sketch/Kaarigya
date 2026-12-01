@@ -8,7 +8,11 @@ import numpy as np
 import cv2
 
 from src.utils import VerificationStatus
-from src.verification import verify_query_image_1_to_n, VerificationResult
+from src.verification import (
+    verify_query_image_1_to_n,
+    verify_query_image_1_to_1,
+    VerificationResult,
+)
 
 
 def test_verification_empty_registry(synthetic_textured_image, temp_registry, test_config):
@@ -109,3 +113,83 @@ def test_verification_unknown_rejection(synthetic_textured_image, temp_registry,
     assert res.status == VerificationStatus.NOT_VERIFIED
     assert res.matched_product_id == "UNKNOWN"
     assert res.final_decision == "COUNTERFEIT / UNKNOWN"
+
+
+def test_1_to_1_missing_product_no_fallback(synthetic_textured_image, temp_registry, test_config, temp_dir):
+    """TRD §2 & §7: 1:1 verification must never fall back to another enrolled product."""
+    ref_path = os.path.join(temp_dir, "ref_only.jpg")
+    cv2.imwrite(ref_path, synthetic_textured_image)
+    temp_registry.enroll_from_images("ONLY123", [ref_path])
+
+    res = verify_query_image_1_to_1(
+        query_image=synthetic_textured_image,
+        target_product_id="MISSING9",
+        query_name="q_missing",
+        registry=temp_registry,
+        model=None,
+        scaler=None,
+        feature_names=[],
+        config=test_config,
+    )
+    assert res.status == VerificationStatus.PRODUCT_NOT_FOUND
+    assert "PRODUCT_NOT_FOUND" in res.reason_codes
+
+
+def test_1_to_1_sha256_tamper_precheck(synthetic_textured_image, temp_registry, test_config, temp_dir):
+    """TRD §7.2: Tampered SHA-256 manifest must fail immediately before physical scoring."""
+    ref_path = os.path.join(temp_dir, "ref_tamper.jpg")
+    cv2.imwrite(ref_path, synthetic_textured_image)
+    temp_registry.enroll_from_images("TAMP123", [ref_path])
+
+    # Tamper manifest without updating manifest_hash
+    temp_registry.update_product("TAMP123", {"manifest": {"product_id": "TAMP123", "tampered": True}})
+
+    res = verify_query_image_1_to_1(
+        query_image=synthetic_textured_image,
+        target_product_id="TAMP123",
+        query_name="q_tamper",
+        registry=temp_registry,
+        model=None,
+        scaler=None,
+        feature_names=[],
+        config=test_config,
+    )
+    assert res.status == VerificationStatus.SUSPICIOUS
+    assert res.digital_verification == "FAIL"
+    assert "HASH_MISMATCH" in res.reason_codes
+
+
+def test_1_to_1_authentic_and_insufficient_evidence(synthetic_textured_image, synthetic_blank_image, temp_registry, test_config, temp_dir):
+    """TRD §7.3 & PRD Rule 4: Distinguish AUTHENTIC from INSUFFICIENT_EVIDENCE."""
+    ref_path = os.path.join(temp_dir, "ref_1to1.jpg")
+    cv2.imwrite(ref_path, synthetic_textured_image)
+    temp_registry.enroll_from_images("AUTH123", [ref_path])
+
+    ok_res = verify_query_image_1_to_1(
+        query_image=synthetic_textured_image.copy(),
+        target_product_id="AUTH123",
+        query_name="q_ok",
+        registry=temp_registry,
+        model=None,
+        scaler=None,
+        feature_names=[],
+        config=test_config,
+        threshold_override=0.70,
+    )
+    assert ok_res.final_result == "AUTHENTIC"
+    assert ok_res.digital_verification == "PASS"
+    assert ok_res.roi_verification == "PASS"
+
+    blank_res = verify_query_image_1_to_1(
+        query_image=synthetic_blank_image,
+        target_product_id="AUTH123",
+        query_name="q_blank",
+        registry=temp_registry,
+        model=None,
+        scaler=None,
+        feature_names=[],
+        config=test_config,
+    )
+    assert blank_res.status == VerificationStatus.INSUFFICIENT_EVIDENCE
+    assert blank_res.final_result == "INSUFFICIENT_EVIDENCE"
+    assert blank_res.roi_verification == "FAIL"

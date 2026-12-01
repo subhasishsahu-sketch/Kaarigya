@@ -82,9 +82,12 @@ ransac:
   max_iterations: 5000
   min_inliers: 6              # Minimum inliers for valid homography
 
-# --- Random Forest Model ---
+# --- Calibrated Logistic Regression Model (TRD §7.3 & §12) ---
 model:
-  type: random_forest
+  type: logistic_regression
+  C: 1.0
+  max_iter: 1000
+  calibration_method: sigmoid
   n_estimators: 200
   max_depth: 10
   min_samples_split: 5

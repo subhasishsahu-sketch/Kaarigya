@@ -4,6 +4,7 @@ import cors from 'cors';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 
+import { checkDbConnection, getLastDbError, isDbConnected } from './server/config/db';
 import { authContext } from './server/middleware/authContext';
 import { errorHandler } from './server/middleware/errorHandler';
 
@@ -22,6 +23,9 @@ async function startServer() {
   const app = express();
   const PORT = process.env.PORT ? Number(process.env.PORT) : 3001;
 
+  // Probe PostgreSQL connectivity (falls back cleanly to in-memory store when unconfigured)
+  await checkDbConnection();
+
   // Basic Middlewares
   app.use(cors());
   app.use(express.json({ limit: '25mb' }));
@@ -35,14 +39,19 @@ async function startServer() {
     const mlHealth = await MLClientService.checkHealth();
     res.json({
       status: 'healthy',
+      database: {
+        connected: isDbConnected(),
+        mode: isDbConnected() ? 'postgresql' : 'in-memory',
+        ...(getLastDbError() && !isDbConnected() ? { notice: getLastDbError() } : {}),
+      },
       mlService: {
         status: mlHealth.status === 'offline' ? 'offline' : 'healthy',
         modelLoaded: mlHealth.model_loaded,
-        registeredProducts: mlHealth.registered_products_count
+        registeredProducts: mlHealth.registered_products_count,
       },
       platform: 'Kaarigya Traditional Craft Digital Passport & Trust Platform',
       version: '1.0.0',
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
     });
   });
 
@@ -51,12 +60,12 @@ async function startServer() {
   app.use('/api/products', productRouter);
   app.use('/api/passports', passportRouter);
   app.use('/api/verify', verificationRouter);
-  app.use('/api/products', verificationRouter); // for POST /api/products/:id/physical-check
+  app.use('/api/products', verificationRouter);
   app.use('/api/listings', counterfeitRouter);
   app.use('/api/fraud-alerts', counterfeitRouter);
-  app.use('/api/products', compensationRouter); // for /api/products/:id/compensation
+  app.use('/api/products', compensationRouter);
   app.use('/api/disputes', disputeRouter);
-  app.use('/api/products', provenanceRouter); // for /api/products/:id/provenance
+  app.use('/api/products', provenanceRouter);
   app.use('/api/artisans', artisanRouter);
 
   // Error Handler for API routes
@@ -66,7 +75,7 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
-      appType: 'spa'
+      appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
@@ -78,10 +87,10 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`✨ S8 Traditional Craft Backend running on http://0.0.0.0:${PORT}`);
+    console.log(`✨ Kaarigya Backend running on http://0.0.0.0:${PORT} (DB: ${isDbConnected() ? 'PostgreSQL' : 'In-Memory Fallback'})`);
   });
 }
 
-startServer().catch(err => {
+startServer().catch((err) => {
   console.error('Fatal server boot error:', err);
 });

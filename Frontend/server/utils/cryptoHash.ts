@@ -11,6 +11,17 @@ export function sha256(data: string | object): string {
   return crypto.createHash('sha256').update(content).digest('hex');
 }
 
+function canonicalJson(obj: Record<string, any>): string {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    return JSON.stringify(obj ?? {});
+  }
+  const sorted: Record<string, any> = {};
+  for (const key of Object.keys(obj).sort()) {
+    sorted[key] = obj[key];
+  }
+  return JSON.stringify(sorted);
+}
+
 /**
  * Computes a tamper-evident event hash chaining to the previous event hash.
  * currentEventHash = SHA256(previousEventHash + productId + eventType + actorId + timestamp + metadata)
@@ -23,7 +34,7 @@ export function computeEventHash(
   timestamp: string,
   metadata: Record<string, any>
 ): string {
-  const payload = `${previousHash}|${productId}|${eventType}|${actorId}|${timestamp}|${JSON.stringify(metadata)}`;
+  const payload = `${previousHash}|${productId}|${eventType}|${actorId}|${timestamp}|${canonicalJson(metadata)}`;
   return sha256(payload);
 }
 

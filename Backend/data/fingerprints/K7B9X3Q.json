@@ -1,0 +1,74 @@
+{
+  "product_id": "K7B9X3Q",
+  "product_name": "Sacred Lotus Pipli Applique Tapestry",
+  "manufacturer_id": "KAL-ART-33333",
+  "category": "Applique & Needlework",
+  "batch_number": "CRAFT-OD-2026-00124",
+  "manufacturing_location": "Puri, Odisha",
+  "registration_timestamp": "2026-12-01T23:52:53.985632",
+  "feature_version": "2.0.0",
+  "preprocessing_version": "1.0.0",
+  "model_version": "2.0.0",
+  "manifest": {
+    "product_id": "K7B9X3Q",
+    "product_name": "Sacred Lotus Pipli Applique Tapestry",
+    "manufacturer_id": "KAL-ART-33333",
+    "category": "Applique & Needlework",
+    "batch_number": "CRAFT-OD-2026-00124",
+    "manufacturing_location": "Puri, Odisha",
+    "registered_at": "2026-12-01T23:52:53.985632",
+    "fingerprint_summary": {
+      "num_keypoints": 149,
+      "feature_method": "ORB",
+      "roi_position": [
+        1312,
+        2048
+      ],
+      "roi_size": [
+        256,
+        256
+      ],
+      "roi_quality": 0.7164806229959362
+    }
+  },
+  "manifest_hash": "3675f834fbcc15743e9d63ab4674fd7b1be5187d1e8fec375eac0a4bb5c7adc5",
+  "rsa_signature": "",
+  "roi_metadata": {
+    "position": [
+      1312,
+      2048
+    ],
+    "size": [
+      256,
+      256
+    ],
+    "quality_score": 0.7164806229959362,
+    "sharpness": 194.18297192361206,
+    "contrast": 76.85415001056357,
+    "gradient_strength": 61.131860589254764,
+    "keypoint_count": 149,
+    "reflection_ratio": 0.0543212890625,
+    "is_valid": true
+  },
+  "registration_metadata": {
+    "registered_at": "2026-12-01T23:52:53.985632",
+    "source_images": [
+      "20260820_185844.jpg"
+    ],
+    "image_count": 1,
+    "fingerprint_file": "K7B9X3Q_fingerprint.npz"
+  },
+  "fingerprint_summary": {
+    "num_keypoints": 149,
+    "feature_method": "ORB",
+    "roi_position": [
+      1312,
+      2048
+    ],
+    "roi_size": [
+      256,
+      256
+    ],
+    "roi_quality": 0.7164806229959362
+  }
+}

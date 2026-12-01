@@ -1,16 +1,27 @@
 # Frontend
 Frontend/.vite/
 node_modules/
+Frontend/node_modules/
+Frontend/dist/
 
 # Python cache and environments
-__pycache__/
+**/__pycache__/
 *.py[cod]
 .venv/
+venv/
+Backend/venv/
 .pytest_cache/
 
 # Secrets
-.env
+**/.env
+Frontend/.env
+!**/.env.example
 *.pem
+
+# Logs and temporary test files
+*.log
+*.tmp
+*.bak
 
 # Generated ML binary files
 *.npz

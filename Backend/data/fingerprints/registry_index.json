@@ -69,6 +69,16 @@
       "quality_score": 0.7225111098883022,
       "manifest_hash": "0cfbd9820d49f3b14ac14e02c990c5fffa5fdc684ff005bbbece32491cdb3a60",
       "has_signature": true
+    },
+    "K7B9X3Q": {
+      "product_name": "Sacred Lotus Pipli Applique Tapestry",
+      "metadata_file": "K7B9X3Q.json",
+      "fingerprint_file": "K7B9X3Q_fingerprint.npz",
+      "registered_at": "2026-12-01T23:52:53.985632",
+      "image_count": 1,
+      "quality_score": 0.7164806229959362,
+      "manifest_hash": "3675f834fbcc15743e9d63ab4674fd7b1be5187d1e8fec375eac0a4bb5c7adc5",
+      "has_signature": false
     }
   }
 }

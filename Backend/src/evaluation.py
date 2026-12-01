@@ -229,13 +229,18 @@ def _plot_roc_curve(
     logger.info(f"Saved ROC curve: {path}")
 
 
+from src.model_training import _extract_feature_weights
+
 def _plot_feature_importance(
-    model: RandomForestClassifier,
+    model,
     feature_names: List[str],
     output_dir: str,
 ):
-    """Generate and save feature importance bar chart."""
-    importances = model.feature_importances_
+    """Generate and save feature importance / coefficient bar chart."""
+    importances = _extract_feature_weights(model)
+    if importances is None:
+        logger.info("Skipping feature importance plot: model exposes no weights.")
+        return
     indices = np.argsort(importances)[::-1]
 
     fig, ax = plt.subplots(figsize=(10, 6))

@@ -14,7 +14,8 @@ export interface MLRegisterResponse {
   product_id: string;
   product_name: string;
   manifest_hash: string;
-  rsa_signature: string;
+  rsa_signature?: string;
+  roi_image_base64?: string;
   fingerprint_summary: MLFingerprintSummary;
   timestamp: string;
 }

@@ -204,3 +204,19 @@ class TestClusteringAndIntelligence:
             assert "risk_score" in score_rec
             assert "risk_level" in score_rec
             assert score_rec["risk_score"] >= 0.0
+
+    def test_isolation_forest_anomaly_detection(self, tmp_dir, config, sample_incidents):
+        from layer2.intelligence.anomaly_detection import IsolationForestAnomalyDetector
+
+        det = IsolationForestAnomalyDetector(
+            storage_path=os.path.join(tmp_dir, "anomaly_scores.json"),
+            config=config,
+        )
+        records = det.analyze(sample_incidents)
+        assert len(records) == len(sample_incidents)
+        for rec in records:
+            assert "scan_velocity_1h" in rec
+            assert "device_diversity_ratio" in rec
+            assert "similarity_deficit" in rec
+            assert "isolation_forest_anomaly_score" in rec
+            assert isinstance(rec["is_anomaly"], bool)

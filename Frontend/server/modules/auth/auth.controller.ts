@@ -1,163 +1,132 @@
 // server/modules/auth/auth.controller.ts
 import { Router, Request, Response, NextFunction } from 'express';
-import { db } from '../../config/supabase';
+import { AuthService } from './auth.service';
 import { sendSuccess, sendError } from '../../utils/responseEnvelope';
 import { ERROR_CODES } from '../../config/constants';
 import { UserRole } from '../../types';
+import { isDbConnected, query } from '../../config/db';
+import { sha256 } from '../../utils/cryptoHash';
 
 export const authRouter = Router();
 
 // GET /api/auth/me - Return currently authenticated user profile
-authRouter.get('/me', (req: Request, res: Response) => {
-  if (!req.user) {
-    return sendError(res, ERROR_CODES.UNAUTHORIZED, 'Not authenticated', 401);
+authRouter.get('/me', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!req.user) {
+      return sendError(res, ERROR_CODES.UNAUTHORIZED, 'Not authenticated', 401);
+    }
+    const bundle = await AuthService.getProfileBundle(req.user.id);
+    if (!bundle) {
+      return sendError(res, ERROR_CODES.UNAUTHORIZED, 'User record not found', 401);
+    }
+    return sendSuccess(res, bundle);
+  } catch (err) {
+    next(err);
   }
-  return sendSuccess(res, {
-    user: req.user,
-    artisanProfile: db.artisans.get(req.user.id),
-    cooperativeProfile: db.cooperatives.get(req.user.id)
-  });
 });
 
-// POST /api/auth/switch-role - For seamless role testing in the platform
-authRouter.post('/switch-role', (req: Request, res: Response) => {
-  const { role } = req.body;
-  const validRoles: UserRole[] = ['ARTISAN', 'BUYER', 'COOPERATIVE', 'REVIEWER', 'ADMIN'];
-
-  if (!validRoles.includes(role)) {
-    return sendError(res, ERROR_CODES.VALIDATION_ERROR, `Invalid role. Allowed: ${validRoles.join(', ')}`, 400);
-  }
-
-  // Find a suitable seeded user for the requested role
-  const user = Array.from(db.users.values()).find(u => u.role === role);
-  if (!user) {
-    return sendError(res, ERROR_CODES.NOT_FOUND, `No demo user found for role '${role}'`, 404);
-  }
-
-  return sendSuccess(res, {
-    token: `user-${user.id}`,
-    user: {
-      id: user.id,
-      email: user.email,
-      role: user.role,
-      fullName: user.fullName,
-      phoneNumber: user.phoneNumber
-    },
-    artisanProfile: db.artisans.get(user.id),
-    cooperativeProfile: db.cooperatives.get(user.id)
-  });
-});
-
-// GET /api/auth/users - List available demo users
-authRouter.get('/demo-users', (req: Request, res: Response) => {
-  const users = Array.from(db.users.values()).map(u => ({
-    id: u.id,
-    email: u.email,
-    role: u.role,
-    fullName: u.fullName,
-    token: `user-${u.id}`
-  }));
-  return sendSuccess(res, users);
-});
-
-// POST /api/auth/register-artisan - Register a new Artisan and submit verification request to selected Cooperative
-authRouter.post('/register-artisan', (req: Request, res: Response) => {
-  const { 
-    fullName, 
-    email, 
-    phoneNumber, 
-    craftSpecialties, 
-    experienceYears, 
-    regionState, 
-    district, 
-    clusterName, 
-    cooperativeId, 
-    preferredLang, 
-    bio 
-  } = req.body;
-
-  if (!fullName || !email || !phoneNumber || !craftSpecialties || !regionState || !district || !cooperativeId) {
-    return sendError(
-      res, 
-      ERROR_CODES.VALIDATION_ERROR, 
-      'Missing required registration fields: fullName, email, phoneNumber, craftSpecialties, regionState, district, cooperativeId', 
-      400
+// POST /api/auth/login - Authenticate via email/phone + password (or demo mode)
+authRouter.post('/login', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { identifier, email, phoneNumber, password } = req.body;
+    const loginId = identifier || email || phoneNumber;
+    const result = await AuthService.login(
+      loginId,
+      password,
+      req.headers['user-agent'],
+      req.ip
     );
+    return sendSuccess(res, result);
+  } catch (err) {
+    next(err);
   }
+});
 
-  // Find target Cooperative
-  const cooperative = db.cooperatives.get(cooperativeId);
-  if (!cooperative) {
-    return sendError(res, ERROR_CODES.VALIDATION_ERROR, `Selected Cooperative '${cooperativeId}' does not exist.`, 400);
+// POST /api/auth/logout - Revoke active JWT session
+authRouter.post('/logout', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.startsWith('Bearer ') ? authHeader.split(' ')[1]?.trim() : undefined;
+    if (token && isDbConnected()) {
+      await query(
+        `UPDATE identity.sessions SET revoked_at = NOW() WHERE refresh_token_hash = $1`,
+        [sha256(token)]
+      ).catch(() => {});
+    }
+    return sendSuccess(res, { loggedOut: true });
+  } catch (err) {
+    next(err);
   }
+});
 
-  // Prevent duplicate active verification requests (same email or phone number)
-  const normEmail = email.trim().toLowerCase();
-  const normPhone = phoneNumber.trim();
-
-  const existingArtisan = Array.from(db.artisans.values()).find(a => {
-    const user = db.users.get(a.id);
-    const emailMatch = (a as any).email?.toLowerCase() === normEmail || user?.email?.toLowerCase() === normEmail;
-    const phoneMatch = (a as any).phone === normPhone || user?.phoneNumber === normPhone;
-    return (emailMatch || phoneMatch) && (a.verificationStatus === 'PENDING' || a.verificationStatus === 'VERIFIED');
-  });
-
-  if (existingArtisan) {
-    return sendError(
-      res, 
-      ERROR_CODES.VALIDATION_ERROR, 
-      'An active registration or verification request already exists for this email or phone number.', 
-      400
-    );
+// POST /api/auth/switch-role - Role switching in DEMO_MODE
+authRouter.post('/switch-role', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { role } = req.body;
+    const validRoles: UserRole[] = ['ARTISAN', 'BUYER', 'COOPERATIVE', 'REVIEWER', 'ADMIN'];
+    if (!validRoles.includes(role)) {
+      return sendError(res, ERROR_CODES.VALIDATION_ERROR, `Invalid role. Allowed: ${validRoles.join(', ')}`, 400);
+    }
+    const result = await AuthService.switchRole(role);
+    return sendSuccess(res, result);
+  } catch (err) {
+    next(err);
   }
+});
 
-  const userId = `artisan-usr-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
-  const now = new Date().toISOString();
+// GET /api/auth/demo-users - List available demo users
+authRouter.get('/demo-users', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const users = await AuthService.listDemoUsers();
+    return sendSuccess(res, users);
+  } catch (err) {
+    next(err);
+  }
+});
 
-  // Create User entity
-  const newUser = {
-    id: userId,
-    email: normEmail,
-    role: 'ARTISAN' as UserRole,
-    fullName: fullName.trim(),
-    phoneNumber: normPhone,
-    isActive: true,
-    createdAt: now,
-    updatedAt: now
-  };
-  db.users.set(userId, newUser);
+// POST /api/auth/register-artisan - Register a new Artisan and submit verification request
+authRouter.post('/register-artisan', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const {
+      fullName,
+      email,
+      phoneNumber,
+      craftSpecialties,
+      experienceYears,
+      regionState,
+      district,
+      clusterName,
+      cooperativeId,
+      preferredLang,
+      bio,
+      password,
+    } = req.body;
 
-  // Create Artisan entity
-  const newArtisan = {
-    id: userId,
-    cooperativeId: cooperative.id,
-    cooperativeName: cooperative.name,
-    fullName: fullName.trim(),
-    craftSpecialties: Array.isArray(craftSpecialties) ? craftSpecialties : [craftSpecialties],
-    experienceYears: Number(experienceYears) || 1,
-    regionState: regionState.trim(),
-    district: district.trim(),
-    clusterName: clusterName ? clusterName.trim() : '',
-    preferredLang: preferredLang || 'en',
-    bio: bio ? bio.trim() : `Master artisan specializing in ${Array.isArray(craftSpecialties) ? craftSpecialties.join(', ') : craftSpecialties}.`,
-    avatarUrl: `https://ui-avatars.com/api/?name=${encodeURIComponent(fullName)}&background=5D634C&color=fff`,
-    verificationStatus: 'PENDING' as const,
-    kalakritiArtisanId: undefined, // Not set until accepted by Cooperative
-    createdAt: now
-  };
-  db.artisans.set(userId, newArtisan);
+    if (!fullName || !email || !phoneNumber || !craftSpecialties || !regionState || !district || !cooperativeId) {
+      return sendError(
+        res,
+        ERROR_CODES.VALIDATION_ERROR,
+        'Missing required registration fields: fullName, email, phoneNumber, craftSpecialties, regionState, district, cooperativeId',
+        400
+      );
+    }
 
-  return sendSuccess(res, {
-    token: `user-${userId}`,
-    user: {
-      id: newUser.id,
-      email: newUser.email,
-      role: newUser.role,
-      fullName: newUser.fullName,
-      phoneNumber: newUser.phoneNumber,
-      cooperativeId: cooperative.id
-    },
-    artisanProfile: newArtisan,
-    message: `Artisan registration completed. Verification request submitted to ${cooperative.name}. Status: PENDING.`
-  }, 201);
+    const result = await AuthService.registerArtisan({
+      fullName,
+      email,
+      phoneNumber,
+      craftSpecialties,
+      experienceYears,
+      regionState,
+      district,
+      clusterName,
+      cooperativeId,
+      preferredLang,
+      bio,
+      password,
+    });
+    return sendSuccess(res, result, 201);
+  } catch (err) {
+    next(err);
+  }
 });

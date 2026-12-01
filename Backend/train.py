@@ -46,7 +46,7 @@ from src.texture_features import compare_lbp_histograms
 from src.glcm_features import compare_glcm_features
 from src.feature_vector import build_feature_vector, get_feature_names, feature_dict_to_array
 from src.dataset_builder import generate_pairs, split_dataset, save_features_csv
-from src.model_training import train_random_forest, save_model
+from src.model_training import train_logistic_regression, train_random_forest, save_model
 from src.evaluation import evaluate_model
 
 
@@ -325,20 +325,22 @@ def main():
     X_test, y_test = get_xy_from_pairs(split.test_pairs)
 
     # -------------------------------------------------------------------------
-    # [8/10] Training Random Forest...
+    # [8/10] Training Calibrated Logistic Regression / Model...
     # -------------------------------------------------------------------------
-    reporter.step("Training Random Forest...")
+    model_type = config.get("model", {}).get("type", "logistic_regression")
+    trainer_fn = train_logistic_regression if model_type == "logistic_regression" else train_random_forest
+    reporter.step(f"Training {model_type} model...")
     if split.mode == TrainingMode.DEMO or len(X_train) == 0:
         logging.info("DEMO Mode: Training prototype model on all available samples.")
         X_all, y_all = get_xy_from_pairs(pairs)
         if len(X_all) == 0:
             logging.error("No valid features extracted to train model.")
             sys.exit(1)
-        clf, scaler, train_metrics = train_random_forest(
+        clf, scaler, train_metrics = trainer_fn(
             X_all, y_all, None, None, feature_names, config
         )
     else:
-        clf, scaler, train_metrics = train_random_forest(
+        clf, scaler, train_metrics = trainer_fn(
             X_train, y_train, X_val, y_val, feature_names, config
         )
 

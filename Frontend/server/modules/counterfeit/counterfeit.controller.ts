@@ -90,7 +90,7 @@ counterfeitRouter.get(
 counterfeitRouter.post(
   '/:id/review',
   requireAuth,
-  requireRole(['REVIEWER', 'ADMIN']),
+  requireRole(['COOPERATIVE', 'REVIEWER', 'ADMIN']),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { decision, notes } = req.body;

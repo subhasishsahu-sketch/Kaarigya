@@ -44,6 +44,10 @@ export const api = {
   // Auth
   auth: {
     me: () => request<any>('/auth/me'),
+    login: (identifier: string, password?: string) => request<any>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier, password })
+    }),
     switchRole: (role: string) => request<any>('/auth/switch-role', {
       method: 'POST',
       body: JSON.stringify({ role })
@@ -71,6 +75,10 @@ export const api = {
     addEvidence: (id: string, evidence: any) => request<any>(`/products/${id}/evidence`, {
       method: 'POST',
       body: JSON.stringify(evidence)
+    }),
+    activateRoi: (id: string, roiImageUrl: string) => request<any>(`/products/${id}/activate-roi`, {
+      method: 'POST',
+      body: JSON.stringify({ roiImageUrl })
     }),
     aiExtract: (text: string, audioBase64?: string, audioMimeType?: string) =>
       request<any>('/products/ai-extract', {

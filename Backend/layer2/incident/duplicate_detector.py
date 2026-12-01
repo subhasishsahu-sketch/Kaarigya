@@ -131,12 +131,16 @@ class DuplicateDetector:
                         score += 0.5
                         reasons.append("same_product_close_time")
 
-            # Signal 3: visual feature similarity
+            # Signal 3: visual feature similarity (direction + magnitude agreement)
             inc_vec = _feature_vector(inc)
             feat_sim = _cosine_similarity(event_vec, inc_vec)
-            if feat_sim >= self.feature_threshold:
+            norm_a = float(np.linalg.norm(event_vec))
+            norm_b = float(np.linalg.norm(inc_vec))
+            max_norm = max(norm_a, norm_b, 1e-9)
+            rel_dist = float(np.linalg.norm(event_vec - inc_vec) / max_norm)
+            if feat_sim >= self.feature_threshold and rel_dist <= 0.25:
                 score += feat_sim
-                reasons.append(f"feature_sim={feat_sim:.3f}")
+                reasons.append(f"feature_sim={feat_sim:.3f},rel_dist={rel_dist:.3f}")
 
             if score > best_score:
                 best_score = score

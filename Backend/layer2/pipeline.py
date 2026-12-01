@@ -300,6 +300,18 @@ def _run_pipeline(
     except Exception as e:
         logger.warning(f"[L2] Risk scoring failed: {e}")
 
+    # ── Step 10b: Isolation Forest anomaly detection ────────────────────
+    anomaly_records = []
+    try:
+        from layer2.intelligence.anomaly_detection import IsolationForestAnomalyDetector
+        detector = IsolationForestAnomalyDetector(
+            storage_path=os.path.join(intelligence_dir, "anomaly_scores.json"),
+            config=config,
+        )
+        anomaly_records = detector.analyze(all_incidents)
+    except Exception as e:
+        logger.warning(f"[L2] Isolation Forest anomaly detection failed: {e}")
+
     # ── Load patterns for alert evaluation ─────────────────────────────
     patterns = []
     try:
@@ -352,6 +364,13 @@ def _run_pipeline(
                 active_alerts=active_alerts,
                 new_incident=new_incident,
             )
+            if anomaly_records and new_incident:
+                matched_anom = next(
+                    (a for a in anomaly_records if a.get("incident_id") == new_incident.incident_id),
+                    None,
+                )
+                if matched_anom:
+                    report["anomaly_detection"] = matched_anom
             print(json.dumps(report, indent=2, default=str))
             return report
         else:

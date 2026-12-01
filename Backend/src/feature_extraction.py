@@ -55,6 +55,9 @@ class PhysicalFingerprint:
     glcm_vector: Optional[np.ndarray] = None
     glcm_properties: dict = field(default_factory=dict)
 
+    # Low-texture ROI reference patch (for NCC / Phase Correlation / SSIM / Gradient fallback)
+    roi_patch: Optional[np.ndarray] = None
+
     # Quality and Versioning metadata
     roi_quality: float = 0.0
     feature_version: str = CURRENT_FEATURE_VERSION
@@ -273,6 +276,7 @@ def generate_fingerprint(
         lbp_params=lbp_params,
         glcm_vector=glcm_vec,
         glcm_properties=glcm_props,
+        roi_patch=processed_gray.copy(),
         roi_quality=roi_quality,
         feature_version=CURRENT_FEATURE_VERSION,
         preprocessing_version=CURRENT_PREPROCESSING_VERSION,
@@ -329,6 +333,9 @@ def save_fingerprint(
     if fingerprint.glcm_vector is not None:
         save_data["glcm_vector"] = fingerprint.glcm_vector
 
+    if fingerprint.roi_patch is not None:
+        save_data["roi_patch"] = fingerprint.roi_patch
+
     np.savez_compressed(filepath, **save_data)
     logger.info(f"Saved fingerprint: {filepath}")
     return filepath
@@ -353,6 +360,7 @@ def load_fingerprint(filepath: str) -> PhysicalFingerprint:
 
     descriptors = data["descriptors"] if "descriptors" in data else None
     glcm_vector = data["glcm_vector"] if "glcm_vector" in data else None
+    roi_patch = data["roi_patch"] if "roi_patch" in data else None
 
     roi_quality = float(data["roi_quality"][0]) if "roi_quality" in data else 0.0
     feature_version = str(data["feature_version"][0]) if "feature_version" in data else "1.0.0"
@@ -376,6 +384,7 @@ def load_fingerprint(filepath: str) -> PhysicalFingerprint:
             "n_points": int(data["lbp_n_points"][0]),
         },
         glcm_vector=glcm_vector,
+        roi_patch=roi_patch,
         roi_quality=roi_quality,
         feature_version=feature_version,
         preprocessing_version=preprocessing_version,

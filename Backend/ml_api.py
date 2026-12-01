@@ -13,6 +13,7 @@ import sys
 import io
 import json
 import base64
+import urllib.request
 import logging
 from typing import Optional, List, Dict, Any
 from datetime import datetime
@@ -39,7 +40,11 @@ from src.image_loader import load_image, inspect_image
 from src.image_quality import analyze_quality
 from src.registry import ProductRegistry
 from src.model_training import load_model
-from src.verification import verify_query_image_1_to_n, VerificationResult
+from src.verification import (
+    verify_query_image_1_to_n,
+    verify_query_image_1_to_1,
+    VerificationResult,
+)
 from layer2.pipeline import run_layer2, _l2_dir
 from layer2.incident.incident_manager import IncidentManager
 from layer2.alerts.alert_engine import AlertEngine
@@ -65,10 +70,45 @@ registry = ProductRegistry(storage_dir=storage_dir, keys_dir=keys_dir, config=co
 model, scaler, feature_names = None, None, []
 if os.path.exists(models_dir):
     try:
-        model, scaler, feature_names, _ = load_model(models_dir)
-        logger.info(f"Successfully loaded ML model with {len(feature_names)} features.")
+        model, scaler, feature_names, model_meta = load_model(models_dir)
+        logger.info(
+            f"Successfully loaded ML model ({model_meta.get('model_type', 'unknown')}) "
+            f"with {len(feature_names)} features."
+        )
     except Exception as e:
         logger.warning(f"Could not load trained model from {models_dir}: {e}. Multi-feature fallback enabled.")
+
+
+def _ensure_demo_product_enrolled():
+    """Auto-enroll seeded demo product K7B9X3Q with a valid SHA-256 manifest hash if missing."""
+    demo_id = "K7B9X3Q"
+    if registry.has_product(demo_id):
+        return
+    candidate_paths = [
+        os.path.join(PROJECT_ROOT, "Test image", "20260820_185844.jpg"),
+        os.path.join(PROJECT_ROOT, "data", "raw", "20260820_185844.jpg"),
+    ]
+    img_path = next((p for p in candidate_paths if os.path.exists(p)), None)
+    if not img_path:
+        return
+    try:
+        rec, _ = registry.enroll_from_images(
+            product_id=demo_id,
+            image_paths=[img_path],
+            product_name="Sacred Lotus Pipli Applique Tapestry",
+            manufacturer_id="KAL-ART-33333",
+            category="Applique & Needlework",
+            batch_number="CRAFT-OD-2026-00124",
+            manufacturing_location="Puri, Odisha",
+            config=config,
+            force=False,
+        )
+        logger.info(f"Pre-enrolled demo product {demo_id} (SHA-256: {rec.manifest_hash[:12]}...)")
+    except Exception as exc:
+        logger.warning(f"Could not auto-enroll demo product {demo_id}: {exc}")
+
+
+_ensure_demo_product_enrolled()
 
 app = FastAPI(
     title="Kalakriti ML Physical Authentication & Layer 2 Intelligence Service",
@@ -220,6 +260,19 @@ def register_product(req: RegisterRequest):
             image_paths = [temp_path]
         elif req.image_url and os.path.exists(req.image_url):
             image_paths = [req.image_url]
+        elif req.image_url and req.image_url.startswith(("http://", "https://")):
+            url_req = urllib.request.Request(req.image_url, headers={"User-Agent": "KalakritiML/1.0"})
+            with urllib.request.urlopen(url_req, timeout=10) as resp:
+                img_bytes = resp.read()
+            nparr = np.frombuffer(img_bytes, np.uint8)
+            img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+            if img is None:
+                raise HTTPException(status_code=400, detail="Could not decode remote image_url.")
+            temp_dir = os.path.join(PROJECT_ROOT, "data", "raw", "temp")
+            os.makedirs(temp_dir, exist_ok=True)
+            temp_path = os.path.join(temp_dir, f"{product_id}_{int(datetime.now().timestamp())}.jpg")
+            cv2.imwrite(temp_path, img)
+            image_paths = [temp_path]
         else:
             raise HTTPException(status_code=400, detail="Must provide valid image_base64 or existing image_url.")
 
@@ -294,6 +347,12 @@ def verify_product(req: VerifyRequest):
             query_img = decode_image_base64(req.image_base64)
         elif req.image_url and os.path.exists(req.image_url):
             query_img = load_image(req.image_url)
+        elif req.image_url and req.image_url.startswith(("http://", "https://")):
+            url_req = urllib.request.Request(req.image_url, headers={"User-Agent": "KalakritiML/1.0"})
+            with urllib.request.urlopen(url_req, timeout=10) as resp:
+                img_bytes = resp.read()
+            nparr = np.frombuffer(img_bytes, np.uint8)
+            query_img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
         else:
             raise HTTPException(status_code=400, detail="Must provide valid image_base64 or existing image_url.")
 
@@ -301,30 +360,45 @@ def verify_product(req: VerifyRequest):
             raise HTTPException(status_code=400, detail="Failed to load or parse query verification image.")
 
         query_name = req.query_name or f"query_{int(datetime.now().timestamp())}"
-
-        # Run 1:N verification
         threshold_file_path = os.path.join(PROJECT_ROOT, "artifacts", "thresholds", "threshold.json")
-        result: VerificationResult = verify_query_image_1_to_n(
-            query_image=query_img,
-            query_name=query_name,
-            registry=registry,
-            model=model,
-            scaler=scaler,
-            feature_names=feature_names,
-            config=config,
-            threshold_override=req.threshold,
-            threshold_file_path=threshold_file_path if os.path.exists(threshold_file_path) else None,
-        )
+
+        is_targeted_1_to_1 = bool(req.product_id and req.product_id.strip() and req.product_id.strip() != "1-to-n-query")
+
+        if is_targeted_1_to_1:
+            result: VerificationResult = verify_query_image_1_to_1(
+                query_image=query_img,
+                target_product_id=req.product_id.strip(),
+                query_name=query_name,
+                registry=registry,
+                model=model,
+                scaler=scaler,
+                feature_names=feature_names,
+                config=config,
+                threshold_override=req.threshold,
+                threshold_file_path=threshold_file_path if os.path.exists(threshold_file_path) else None,
+            )
+            if result.status == VerificationStatus.PRODUCT_NOT_FOUND:
+                raise HTTPException(
+                    status_code=404,
+                    detail={"code": "PRODUCT_NOT_FOUND", "message": result.failure_reason},
+                )
+        else:
+            result = verify_query_image_1_to_n(
+                query_image=query_img,
+                query_name=query_name,
+                registry=registry,
+                model=model,
+                scaler=scaler,
+                feature_names=feature_names,
+                config=config,
+                threshold_override=req.threshold,
+                threshold_file_path=threshold_file_path if os.path.exists(threshold_file_path) else None,
+            )
 
         res_dict = result.to_dict()
+        best_candidate = result.candidate_rankings[0] if result.candidate_rankings else None
 
-        # If a specific product_id was requested for 1:1 verification, verify against that candidate
-        best_candidate = next(
-            (c for c in result.candidate_rankings if c.product_id == req.product_id),
-            result.candidate_rankings[0] if result.candidate_rankings else None
-        )
-
-        # Layer 2 Counterfeit Intelligence Pipeline
+        # Layer 2 Counterfeit Intelligence Pipeline (only on SUSPICIOUS/COUNTERFEIT, never on INSUFFICIENT_EVIDENCE)
         layer2_report = None
         if req.trigger_layer2 and result.status in (VerificationStatus.NOT_VERIFIED, VerificationStatus.SUSPICIOUS, VerificationStatus.UNCERTAIN):
             try:
@@ -393,6 +467,7 @@ def get_intelligence_dashboard():
         geo_data = _load_json(os.path.join(intelligence_dir, "geo_clusters.json"))
         patterns = _load_json(os.path.join(intelligence_dir, "visual_clusters.json"))
         risk_data = _load_json(os.path.join(intelligence_dir, "risk_scores.json"))
+        anomaly_data = _load_json(os.path.join(intelligence_dir, "anomaly_scores.json"))
 
         ae = AlertEngine(storage_path=os.path.join(alerts_dir, "alerts.json"), config=config)
         active_alerts = ae.load_active()
@@ -404,10 +479,12 @@ def get_intelligence_dashboard():
                 "active_alerts": len(active_alerts),
                 "total_clusters": len(geo_data.get("clusters", [])) if isinstance(geo_data, dict) else 0,
                 "total_patterns": len(patterns.get("patterns", [])) if isinstance(patterns, dict) else 0,
+                "anomaly_count": anomaly_data.get("anomaly_count", 0) if isinstance(anomaly_data, dict) else 0,
             },
             "incidents": [i.to_dict() for i in incidents[:50]],
             "geo_clusters": geo_data.get("clusters", []) if isinstance(geo_data, dict) else [],
             "risk_scores": risk_data.get("risk_scores", []) if isinstance(risk_data, dict) else [],
+            "anomaly_scores": anomaly_data.get("records", []) if isinstance(anomaly_data, dict) else [],
             "trends": trends,
             "active_alerts": [a.to_dict() for a in active_alerts],
             "timestamp": datetime.now().isoformat(),

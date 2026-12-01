@@ -26,7 +26,7 @@ def test_enroll_and_retrieve_product(temp_registry, synthetic_textured_image, te
     assert record.product_id == "P_REG_01"
     assert record.product_name == "Silk Scarf"
     assert record.manifest_hash != ""
-    assert record.rsa_signature != ""
+    assert len(record.manifest_hash) == 64
     assert temp_registry.has_product("P_REG_01") is True
 
     # Retrieve from registry
@@ -35,10 +35,16 @@ def test_enroll_and_retrieve_product(temp_registry, synthetic_textured_image, te
     assert retrieved.product_id == "P_REG_01"
     assert retrieved.fingerprint.num_keypoints == record.fingerprint.num_keypoints
 
-    # Validate Layer 1 Digital Identity
+    # Validate Layer 1 Digital Identity (SHA-256 integrity)
     is_valid, msg = temp_registry.validate_product("P_REG_01")
     assert is_valid is True
     assert "VALID" in msg
+
+    # Verify tampering detection
+    temp_registry.update_product("P_REG_01", {"manifest": {"product_id": "P_REG_01", "tampered": True}})
+    tampered_valid, tampered_msg = temp_registry.validate_product("P_REG_01")
+    assert tampered_valid is False
+    assert "HASH_MISMATCH" in tampered_msg
 
 
 def test_duplicate_product_rejection(temp_registry, synthetic_textured_image, temp_dir):

@@ -8,6 +8,7 @@ and digital identity records.
 
 import os
 import json
+import hmac
 import logging
 from datetime import datetime
 from dataclasses import dataclass, field, asdict
@@ -29,15 +30,7 @@ from src.feature_extraction import (
     CURRENT_PREPROCESSING_VERSION,
     CURRENT_MODEL_VERSION,
 )
-from src.cryptography import (
-    hash_manifest,
-    generate_rsa_keypair,
-    sign_manifest,
-    load_private_key,
-    load_public_key,
-    save_keypair,
-    verify_manifest_signature,
-)
+from src.cryptography.hashing import hash_manifest
 
 logger = logging.getLogger(__name__)
 
@@ -118,33 +111,13 @@ class ProductRegistry:
         self.keys_dir = keys_dir
         self.config = config or load_config()
         os.makedirs(self.storage_dir, exist_ok=True)
-        os.makedirs(self.keys_dir, exist_ok=True)
         self.index_path = os.path.join(self.storage_dir, "registry_index.json")
         self._ensure_index()
-        self._ensure_crypto_keys()
 
     def _ensure_index(self):
         """Ensure registry index exists and is synchronized."""
         if not os.path.exists(self.index_path):
             save_json({"products": {}}, self.index_path)
-
-    def _ensure_crypto_keys(self):
-        """Ensure RSA public and private keys exist, creating them if necessary."""
-        priv_path = os.path.join(self.keys_dir, "private_key.pem")
-        pub_path = os.path.join(self.keys_dir, "public_key.pem")
-        if not os.path.exists(priv_path) or not os.path.exists(pub_path):
-            priv_k, pub_k = generate_rsa_keypair()
-            save_keypair(priv_k, pub_k, keys_dir=self.keys_dir)
-
-    def get_public_key(self):
-        """Load authority RSA public key for verification."""
-        pub_path = os.path.join(self.keys_dir, "public_key.pem")
-        return load_public_key(pub_path)
-
-    def get_private_key(self):
-        """Load authority RSA private key for signing."""
-        priv_path = os.path.join(self.keys_dir, "private_key.pem")
-        return load_private_key(priv_path)
 
     def _get_index(self) -> Dict[str, Any]:
         """Read registry index."""
@@ -218,16 +191,9 @@ class ProductRegistry:
             },
         }
 
-        # SHA-256 hash of canonical manifest
+        # SHA-256 hash of canonical manifest (RSA excluded; SHA-256 integrity only)
         manifest_hash = hash_manifest(manifest)
-
-        # RSA sign the canonical manifest
-        try:
-            priv_k = self.get_private_key()
-            rsa_signature = sign_manifest(manifest, priv_k)
-        except Exception as e:
-            logger.error(f"Failed to sign manifest with RSA: {e}")
-            rsa_signature = ""
+        rsa_signature = ""
 
         # Registration metadata
         reg_metadata = {
@@ -360,9 +326,9 @@ class ProductRegistry:
             roi_quality=best_roi.quality_score,
         )
 
-        if fingerprint is None or fingerprint.num_keypoints < 4:
+        if fingerprint is None:
             raise RuntimeError(
-                f"Insufficient keypoints extracted from ROI for product '{product_id}'."
+                f"Failed to generate fingerprint from ROI for product '{product_id}'."
             )
 
         # Multi-image enhancement: if multiple valid reference photos, merge descriptors & features
@@ -478,27 +444,24 @@ class ProductRegistry:
 
     def validate_product(self, product_id: str) -> Tuple[bool, str]:
         """
-        Validate Layer 1 Digital Identity: verify manifest hash and RSA digital signature.
+        Validate Layer 1 Digital Identity via SHA-256 manifest integrity check.
         """
         record = self.get_product(product_id)
         if record is None:
             return False, f"Product '{product_id}' not found in registry."
 
-        if not record.manifest or not record.rsa_signature:
-            return False, f"Product '{product_id}' is missing digital manifest or RSA signature."
+        if not record.manifest or not record.manifest_hash:
+            return False, f"Product '{product_id}' is missing digital manifest or SHA-256 hash."
 
-        # Verify manifest hash matches computed hash
         expected_hash = hash_manifest(record.manifest)
-        if record.manifest_hash and record.manifest_hash != expected_hash:
-            return False, f"Digital manifest hash mismatch (expected {expected_hash[:8]}, got {record.manifest_hash[:8]})."
+        if not hmac.compare_digest(record.manifest_hash.lower(), expected_hash.lower()):
+            return (
+                False,
+                f"HASH_MISMATCH: Digital manifest hash mismatch "
+                f"(expected {expected_hash[:8]}, got {record.manifest_hash[:8]}).",
+            )
 
-        # Verify RSA digital signature
-        try:
-            pub_k = self.get_public_key()
-            is_valid, msg = verify_manifest_signature(record.manifest, record.rsa_signature, pub_k)
-            return is_valid, msg
-        except Exception as e:
-            return False, f"Cryptographic verification error: {e}"
+        return True, "Manifest SHA-256 integrity is VALID."
 
     def update_product(self, product_id: str, updates: Dict[str, Any]) -> bool:
         """Update metadata for an existing registered product."""

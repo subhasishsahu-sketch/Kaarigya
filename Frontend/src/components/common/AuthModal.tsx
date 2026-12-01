@@ -188,21 +188,24 @@ export const AuthModal: React.FC = () => {
       // Authenticate with backend
       const backendRole = account.role === 'admin' ? 'ADMIN' : account.role === 'cooperative' ? 'COOPERATIVE' : 'ARTISAN';
       let token = `user-${account.id}`;
+      let backendUser: any = null;
       try {
         const res = await api.auth.switchRole(backendRole);
         if (res && res.token) {
           token = res.token;
+          backendUser = res.user;
         }
       } catch (apiErr) {
         console.warn('Using local fallback token:', apiErr);
       }
 
       const authUser: AuthUser = {
-        id: account.id,
-        email: account.email,
+        id: backendUser?.id || account.id,
+        email: backendUser?.email || account.email,
         role: account.role,
         fullName: account.name,
-        phoneNumber: account.phone,
+        phoneNumber: backendUser?.phoneNumber || account.phone,
+        cooperativeId: backendUser?.cooperativeId,
         avatar: account.avatar
       };
 
@@ -227,13 +230,21 @@ export const AuthModal: React.FC = () => {
     try {
       const backendRole = selectedRole === 'admin' ? 'ADMIN' : selectedRole === 'cooperative' ? 'COOPERATIVE' : 'ARTISAN';
       let token = `custom-${Date.now()}`;
+      let backendLoginRes: any = null;
       try {
-        const res = await api.auth.switchRole(backendRole);
-        if (res && res.token) {
-          token = res.token;
+        backendLoginRes = await api.auth.login(identifier.trim(), password);
+        if (backendLoginRes && backendLoginRes.token) {
+          token = backendLoginRes.token;
         }
-      } catch (e) {
-        // fallback
+      } catch {
+        try {
+          const res = await api.auth.switchRole(backendRole);
+          if (res && res.token) {
+            token = res.token;
+          }
+        } catch {
+          // fallback
+        }
       }
 
       const cleanInput = identifier.trim().toLowerCase();
@@ -254,17 +265,23 @@ export const AuthModal: React.FC = () => {
         (cleanInput.includes('manjunath') && a.id === 'artisan-04')
       );
 
-      let userId = matchedAccount 
+      let userId = backendLoginRes?.user?.id
+        ? backendLoginRes.user.id
+        : matchedAccount
         ? matchedAccount.id 
         : matchedArtisan 
         ? matchedArtisan.id 
         : `user-${cleanInput.replace(/[^a-z0-9]/g, '-')}`;
 
-      let userEmail = cleanInput.includes('@') 
+      let userEmail = backendLoginRes?.user?.email
+        ? backendLoginRes.user.email
+        : cleanInput.includes('@') 
         ? identifier.trim() 
         : (matchedAccount?.email || matchedArtisan?.email || `${cleanInput.replace(/\D/g, '')}@craftpass.in`);
       
-      let rawName = matchedAccount 
+      let rawName = backendLoginRes?.user?.fullName
+        ? backendLoginRes.user.fullName
+        : matchedAccount 
         ? matchedAccount.name 
         : matchedArtisan 
         ? matchedArtisan.name 

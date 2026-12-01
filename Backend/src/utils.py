@@ -27,6 +27,10 @@ class VerificationStatus(enum.Enum):
     NOT_VERIFIED = "NOT_VERIFIED"
     AUTHENTIC = "AUTHENTIC"
     SUSPICIOUS = "SUSPICIOUS"
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+    PRODUCT_NOT_FOUND = "PRODUCT_NOT_FOUND"
+    QR_NOT_FOUND = "QR_NOT_FOUND"
+    DIGITAL_SIGNATURE_INVALID = "DIGITAL_SIGNATURE_INVALID"
     UNCERTAIN = "UNCERTAIN"
     RETRY_IMAGE = "RETRY_IMAGE"
     ROI_DETECTION_FAILED = "ROI_DETECTION_FAILED"
@@ -281,8 +285,11 @@ def setup_logging(level: int = logging.INFO, log_file: Optional[str] = None):
     handlers = [logging.StreamHandler(sys.stdout)]
 
     if log_file:
-        os.makedirs(os.path.dirname(log_file), exist_ok=True)
-        handlers.append(logging.FileHandler(log_file, encoding="utf-8", errors="replace"))
+        try:
+            os.makedirs(os.path.dirname(log_file), exist_ok=True)
+            handlers.append(logging.FileHandler(log_file, encoding="utf-8", errors="replace"))
+        except OSError as exc:
+            print(f"Warning: could not open log file {log_file}: {exc}")
 
     logging.basicConfig(
         level=level,

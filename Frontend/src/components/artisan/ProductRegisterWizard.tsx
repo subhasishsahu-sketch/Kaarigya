@@ -480,7 +480,17 @@ export const ProductRegisterWizard: React.FC = () => {
       const primaryImg = evidenceList[0]?.url || 'https://images.unsplash.com/photo-1606744824163-985d376605aa?auto=format&fit=crop&w=800&q=80';
       const roiImg = overrideRoiUrl || capturedRoiImage || registeredBackendProduct?.fingerprintImageDataUrl || primaryImg;
 
+      let activatedProduct = registeredBackendProduct;
+      if (registeredBackendProduct?.id && roiImg) {
+        try {
+          activatedProduct = await api.products.activateRoi(registeredBackendProduct.id, roiImg);
+        } catch (roiErr) {
+          console.warn('ROI activation sync notice:', roiErr);
+        }
+      }
+
       const newPass = registerNewProduct({
+        id: activatedProduct?.id,
         name,
         productId: finalProductId,
         craftCategory,
@@ -501,8 +511,8 @@ export const ProductRegisterWizard: React.FC = () => {
         locationConsistency: creationLocation ? 'consistent' : 'not_recorded',
         primaryImage: primaryImg,
         evidenceImages: evidenceList,
-        qrCodeUrl: registeredBackendProduct?.qrCodeDataUrl,
-        fingerprintImageDataUrl: roiImg,
+        qrCodeUrl: activatedProduct?.qrCodeDataUrl || registeredBackendProduct?.qrCodeDataUrl,
+        fingerprintImageDataUrl: activatedProduct?.fingerprintImageDataUrl || roiImg,
         processVideoUrl: processVideoUrl || undefined,
         processVideoDuration: processVideoDuration || undefined,
         processVideoStatus: processVideoUrl ? 'SUBMITTED' : undefined
