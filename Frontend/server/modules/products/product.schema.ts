@@ -24,7 +24,7 @@ export const createProductSchema = z.object({
     percentage: z.number().min(1).max(100).optional().default(100)
   })).min(1, 'At least one authentic craft material must be declared'),
   evidence: z.array(z.object({
-    evidenceType: z.enum(['WORKSHOP_PHOTO', 'PROCESS_VIDEO', 'RAW_MATERIAL_SLIP', 'AUDIO_TESTIMONY', 'GI_CERTIFICATE']),
+    evidenceType: z.enum(['PRIMARY_IMAGE', 'ROI_REFERENCE', 'WORKSHOP_PHOTO', 'PROCESS_VIDEO', 'RAW_MATERIAL_SLIP', 'AUDIO_TESTIMONY', 'GI_CERTIFICATE']),
     label: z.string().min(2),
     fileUrl: z.string().min(5, 'Evidence image is required'),
     geoLat: z.number().optional(),

@@ -16,6 +16,7 @@ Implements TRD §7 & §9.2:
 import os
 import time
 import logging
+from pathlib import Path
 from datetime import datetime
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple, Any
@@ -171,6 +172,14 @@ def _resolve_threshold(
 ) -> float:
     if threshold_override is not None:
         return float(threshold_override)
+    if threshold_file_path:
+        tp = Path(threshold_file_path)
+        if not tp.is_absolute():
+            tp = Path(__file__).resolve().parent.parent / tp
+        if tp.exists():
+            threshold_file_path = str(tp)
+        elif not os.path.exists(threshold_file_path):
+            threshold_file_path = ""
     if threshold_file_path and os.path.exists(threshold_file_path):
         try:
             t_data = load_json(threshold_file_path)

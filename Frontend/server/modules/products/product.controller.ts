@@ -62,15 +62,21 @@ productRouter.get('/lookup/:productId', async (req: Request, res: Response, next
   }
 });
 
+// Catch-all for unencoded URL payloads passed directly to /api/products/lookup/... (e.g. https://example.com)
+productRouter.get('/lookup/*', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const rawCode = (req.params as any)[0] || '';
+    const product = await ProductService.getProductBy7CharId(rawCode);
+    return sendSuccess(res, product);
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/products/:id - Get product details (supports internal UUID or 7-character Product ID)
 productRouter.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    let product: any;
-    try {
-      product = await ProductService.getProductById(req.params.id, req.user);
-    } catch {
-      product = await ProductService.getProductBy7CharId(req.params.id);
-    }
+    const product = await ProductService.getProductById(req.params.id, req.user);
     return sendSuccess(res, product);
   } catch (err) {
     next(err);

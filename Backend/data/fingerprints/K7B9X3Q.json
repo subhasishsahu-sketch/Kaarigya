@@ -5,7 +5,7 @@
   "category": "Applique & Needlework",
   "batch_number": "CRAFT-OD-2026-00124",
   "manufacturing_location": "Puri, Odisha",
-  "registration_timestamp": "2026-12-01T23:52:53.985632",
+  "registration_timestamp": "2026-12-02T11:44:08.400903",
   "feature_version": "2.0.0",
   "preprocessing_version": "1.0.0",
   "model_version": "2.0.0",
@@ -16,7 +16,7 @@
     "category": "Applique & Needlework",
     "batch_number": "CRAFT-OD-2026-00124",
     "manufacturing_location": "Puri, Odisha",
-    "registered_at": "2026-12-01T23:52:53.985632",
+    "registered_at": "2026-12-02T11:44:08.400903",
     "fingerprint_summary": {
       "num_keypoints": 149,
       "feature_method": "ORB",
@@ -31,7 +31,7 @@
       "roi_quality": 0.7164806229959362
     }
   },
-  "manifest_hash": "3675f834fbcc15743e9d63ab4674fd7b1be5187d1e8fec375eac0a4bb5c7adc5",
+  "manifest_hash": "4fb5fd3fc1f5c01759f9ca6fa501c79fe5b75913de0840d61a2ce5abcc1f696c",
   "rsa_signature": "",
   "roi_metadata": {
     "position": [
@@ -51,9 +51,9 @@
     "is_valid": true
   },
   "registration_metadata": {
-    "registered_at": "2026-12-01T23:52:53.985632",
+    "registered_at": "2026-12-02T11:44:08.400903",
     "source_images": [
-      "20260820_185844.jpg"
+      "K7B9X3Q_ref.jpg"
     ],
     "image_count": 1,
     "fingerprint_file": "K7B9X3Q_fingerprint.npz"

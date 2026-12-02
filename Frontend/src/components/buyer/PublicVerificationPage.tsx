@@ -23,6 +23,7 @@ import { useApp } from '../../context/AppContext';
 import { api } from '../../services/api';
 import { PhysicalMatchModal } from './PhysicalMatchModal';
 import { SafeImage } from '../common/SafeImage';
+import { parseKalakritiQrPayload } from '../../utils/qrParser';
 
 interface PublicVerificationPageProps {
   initialProductId?: string;
@@ -34,27 +35,46 @@ export const PublicVerificationPage: React.FC<PublicVerificationPageProps> = ({
   onBack
 }) => {
   const navigate = useNavigate();
-  const { showNotification } = useApp();
+  const { showNotification, upsertBackendProduct, setIsPhysicalMatchOpen, currentArtisan } = useApp();
   const [productIdInput, setProductIdInput] = useState<string>(initialProductId || '');
   const [loading, setLoading] = useState<boolean>(false);
   const [productData, setProductData] = useState<any>(null);
-  const [errorStatus, setErrorStatus] = useState<'NOT_FOUND' | 'ERROR' | null>(null);
+  const [errorStatus, setErrorStatus] = useState<'INVALID' | 'NOT_FOUND' | 'ERROR' | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isPhysicalModalOpen, setIsPhysicalModalOpen] = useState<boolean>(false);
 
   const fetchProduct = async (code: string) => {
-    if (!code || !code.trim()) return;
+    const raw = (code || '').trim();
+    if (!raw) return;
+
     setLoading(true);
+    setProductData(null);
     setErrorStatus(null);
+    setErrorMessage(null);
+
+    const parsed = parseKalakritiQrPayload(raw);
+    if (!parsed.code) {
+      setErrorStatus('INVALID');
+      setErrorMessage(parsed.errorReason || 'Invalid QR code format. Not a registered Kalakriti tag.');
+      setLoading(false);
+      return;
+    }
+
     try {
-      const data = await api.products.lookupByCode(code.trim());
+      const data = await api.products.lookupByCode(parsed.code);
       if (data) {
         setProductData(data);
+        upsertBackendProduct(data);
       } else {
         setErrorStatus('NOT_FOUND');
+        setErrorMessage(`Product ID '${parsed.code}' is not registered in the Kalakriti database.`);
       }
     } catch (err: any) {
-      console.warn('Product lookup error:', err);
-      setErrorStatus('NOT_FOUND');
+      console.warn('Product lookup error:', err?.code || err?.status, err?.message);
+      setProductData(null);
+      const isInvalid = err?.status === 400 || err?.code === 'QR_INVALID';
+      setErrorStatus(isInvalid ? 'INVALID' : 'NOT_FOUND');
+      setErrorMessage(err?.message || `Product ID '${parsed.code}' is not registered in the Kalakriti database.`);
     } finally {
       setLoading(false);
     }
@@ -62,7 +82,12 @@ export const PublicVerificationPage: React.FC<PublicVerificationPageProps> = ({
 
   useEffect(() => {
     if (initialProductId) {
+      setProductIdInput(initialProductId);
       fetchProduct(initialProductId);
+    } else {
+      setProductData(null);
+      setErrorStatus(null);
+      setErrorMessage(null);
     }
   }, [initialProductId]);
 
@@ -112,10 +137,10 @@ export const PublicVerificationPage: React.FC<PublicVerificationPageProps> = ({
             <input
               type="text"
               value={productIdInput}
-              onChange={(e) => setProductIdInput(e.target.value.toUpperCase())}
-              placeholder="e.g. K7B9X3Q"
-              maxLength={12}
-              className="w-full px-4 py-3 bg-[#FAF7F2] border border-[#D9CFBE] rounded-xl text-center font-mono font-bold text-lg tracking-widest text-[#1C1917] placeholder:text-[#A8A29E] focus:outline-hidden focus:ring-2 focus:ring-[#B38B42]"
+              onChange={(e) => setProductIdInput(e.target.value)}
+              placeholder="e.g. K7B9X3Q or CRAFT-OD-2026-00124"
+              maxLength={200}
+              className="w-full px-4 py-3 bg-[#FAF7F2] border border-[#D9CFBE] rounded-xl text-center font-mono font-bold text-sm sm:text-base tracking-wide text-[#1C1917] placeholder:text-[#A8A29E] focus:outline-hidden focus:ring-2 focus:ring-[#B38B42]"
             />
           </div>
           <button
@@ -139,18 +164,22 @@ export const PublicVerificationPage: React.FC<PublicVerificationPageProps> = ({
         </div>
       )}
 
-      {/* NOT REGISTERED State */}
-      {!loading && errorStatus === 'NOT_FOUND' && (
+      {/* NOT REGISTERED / INVALID QR State */}
+      {!loading && (errorStatus === 'NOT_FOUND' || errorStatus === 'INVALID' || errorStatus === 'ERROR') && (
         <div className="bg-red-50/80 border-2 border-red-200 rounded-3xl p-8 text-center space-y-4 animate-fade-in">
           <div className="w-14 h-14 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto">
             <ShieldAlert className="w-8 h-8" />
           </div>
           <div className="space-y-1">
             <h3 className="font-serif font-bold text-xl text-red-900">
-              Unregistered Product ID
+              Unregistered / Invalid QR Code
             </h3>
             <p className="text-xs text-red-700 max-w-md mx-auto">
-              Product ID <strong>{productIdInput}</strong> was not found in the national registry. This item may be counterfeit, unverified, or the code was mistyped.
+              {errorMessage || (
+                <>
+                  Code <strong>{productIdInput}</strong> is not a registered Kalakriti tag. This item may be counterfeit, unverified, or from an external source.
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -290,7 +319,10 @@ export const PublicVerificationPage: React.FC<PublicVerificationPageProps> = ({
               {/* Start Physical Verification Action Button */}
               <div className="pt-2">
                 <button
-                  onClick={() => setIsPhysicalModalOpen(true)}
+                  onClick={() => {
+                    setIsPhysicalMatchOpen(true);
+                    setIsPhysicalModalOpen(true);
+                  }}
                   className="w-full py-4 px-6 rounded-2xl bg-[#B38B42] text-white font-bold text-sm tracking-wide hover:bg-[#967433] transition-all shadow-md hover:shadow-lg flex items-center justify-center space-x-3 cursor-pointer"
                 >
                   <Camera className="w-5 h-5" />
@@ -308,16 +340,29 @@ export const PublicVerificationPage: React.FC<PublicVerificationPageProps> = ({
       {/* Real Physical Match Modal */}
       {isPhysicalModalOpen && productData && (
         <PhysicalMatchModal
-          productId={productData.id || productData.productId}
-          productTitle={productData.title}
-          onClose={() => setIsPhysicalModalOpen(false)}
-          onMatchComplete={(result) => {
-            showNotification(
-              result.decision === 'AUTHENTIC'
-                ? 'Product physically verified as AUTHENTIC!'
-                : 'Physical verification flagged suspicious.',
-              result.decision === 'AUTHENTIC' ? 'success' : 'warning'
-            );
+          product={{
+            id: productData.id || productData.productId,
+            productId: productData.productId || productData.productCode,
+            name: productData.title || 'Registered Craft',
+            craftCategory: productData.craftType || 'Traditional Craft',
+            productType: productData.craftType || 'Artisan Craft',
+            description: productData.description || '',
+            artisan: currentArtisan,
+            materials: Array.isArray(productData.materials) ? productData.materials.map((m: any) => m.name || m) : [],
+            techniques: productData.technique ? [productData.technique] : [],
+            creationDate: productData.creationDate || '',
+            productionDuration: 'Handcrafted',
+            price: { retail: 0, artisanCompensation: 0, cooperativeShare: 0, rawMaterialsLogistics: 0, currency: 'INR' },
+            primaryImage: productData.primaryImageUrl || productData.fingerprintImageDataUrl || productData.evidence?.[0]?.fileUrl || '',
+            evidenceImages: [],
+            careInstructions: [],
+            trustLevel: { score: 4.8, maxScore: 5.0, factors: [] },
+            physicalMatch: { similarityPercentage: 0, status: 'INCONCLUSIVE', patternMatch: false, makerMarkDetected: false, evidenceConsistency: true, notes: '' },
+            provenanceTimeline: [],
+            qrCodeUrl: productData.qrCodeDataUrl || '',
+            nfcUid: '',
+            status: 'verified',
+            verificationHistory: [],
           }}
         />
       )}

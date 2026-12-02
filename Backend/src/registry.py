@@ -10,6 +10,7 @@ import os
 import json
 import hmac
 import logging
+from pathlib import Path
 from datetime import datetime
 from dataclasses import dataclass, field, asdict
 from typing import Dict, List, Optional, Tuple, Any
@@ -33,6 +34,7 @@ from src.feature_extraction import (
 from src.cryptography.hashing import hash_manifest
 
 logger = logging.getLogger(__name__)
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
 
 
 # =============================================================================
@@ -107,8 +109,14 @@ class ProductRegistry:
         keys_dir: str = "keys",
         config: Optional[dict] = None,
     ):
-        self.storage_dir = storage_dir
-        self.keys_dir = keys_dir
+        storage_path = Path(storage_dir)
+        if not storage_path.is_absolute():
+            storage_path = BACKEND_ROOT / storage_path
+        keys_path = Path(keys_dir)
+        if not keys_path.is_absolute():
+            keys_path = BACKEND_ROOT / keys_path
+        self.storage_dir = str(storage_path)
+        self.keys_dir = str(keys_path)
         self.config = config or load_config()
         os.makedirs(self.storage_dir, exist_ok=True)
         self.index_path = os.path.join(self.storage_dir, "registry_index.json")
@@ -131,9 +139,23 @@ class ProductRegistry:
         save_json(index_data, self.index_path)
 
     def has_product(self, product_id: str) -> bool:
-        """Check if product ID is already registered."""
+        """Check if product ID is registered in index AND its fingerprint/metadata files exist on disk."""
         index = self._get_index()
-        return product_id in index.get("products", {})
+        if product_id not in index.get("products", {}):
+            return False
+        fp_path = os.path.join(self.storage_dir, f"{product_id}_fingerprint.npz")
+        meta_path = os.path.join(self.storage_dir, f"{product_id}.json")
+        return os.path.exists(fp_path) and os.path.exists(meta_path)
+
+    def is_product_healthy(self, product_id: str) -> bool:
+        """Return True only if product is indexed, files exist on disk, and SHA-256 manifest validates."""
+        if not self.has_product(product_id):
+            return False
+        rec = self.get_product(product_id)
+        if rec is None or rec.fingerprint is None:
+            return False
+        is_valid, _ = self.validate_product(product_id)
+        return is_valid
 
     def check_duplicate_product_id(self, product_id: str) -> bool:
         """Alias for has_product to enforce duplicate rejection."""

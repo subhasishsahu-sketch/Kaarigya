@@ -36,12 +36,15 @@ import { ProvenanceMap } from '../location/ProvenanceMap';
 import { CertificatePrintModal } from './CertificatePrintModal';
 import { ShareModal } from './ShareModal';
 import { ArtisanVoiceStoryPlayer } from './ArtisanVoiceStoryPlayer';
+import { api } from '../../services/api';
+import { parseKalakritiQrPayload } from '../../utils/qrParser';
 
 export const ProductPassportView: React.FC = () => {
   const navigate = useNavigate();
   const { 
     activeProduct, 
-    products, 
+    activeProductId,
+    upsertBackendProduct,
     setIsQRScannerOpen,
     setIsPhysicalMatchOpen,
     isPhysicalMatchOpen,
@@ -55,22 +58,78 @@ export const ProductPassportView: React.FC = () => {
   const [showFullEvidenceModal, setShowFullEvidenceModal] = useState<boolean>(false);
   const [isCertificateModalOpen, setIsCertificateModalOpen] = useState<boolean>(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
+  const [lookupLoading, setLookupLoading] = useState<boolean>(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
 
   // Scroll to top on load to fix blank screen illusions on navigation
   useEffect(() => {
     window.scrollTo(0, 0);
   }, []);
 
+  useEffect(() => {
+    if (activeProduct || !activeProductId) {
+      setLookupError(null);
+      return;
+    }
+    const parsed = parseKalakritiQrPayload(activeProductId);
+    if (!parsed.code) {
+      setLookupError(parsed.errorReason || 'Invalid QR code format. Not a registered Kalakriti tag.');
+      return;
+    }
+    let cancelled = false;
+    setLookupLoading(true);
+    setLookupError(null);
+    api.products.lookupByCode(parsed.code)
+      .then((bp) => {
+        if (!cancelled && bp) {
+          upsertBackendProduct(bp);
+        }
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          setLookupError(err?.message || 'This QR code is not registered in the Kalakriti database.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLookupLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [activeProduct, activeProductId]);
+
+  if (lookupLoading) {
+    return (
+      <div className="max-w-4xl mx-auto py-16 text-center space-y-3">
+        <p className="text-sm text-[#73776A]">Looking up Kalakriti Digital Passport...</p>
+      </div>
+    );
+  }
+
   if (!activeProduct) {
     return (
-      <div className="max-w-4xl mx-auto py-16 text-center space-y-4">
-        <p className="text-sm text-[#73776A]">No product passport selected.</p>
-        <button
-          onClick={() => navigate('/')}
-          className="px-6 py-2.5 bg-[#5D634C] text-white rounded-full text-xs font-semibold"
-        >
-          Return to Home
-        </button>
+      <div className="max-w-xl mx-auto my-12 bg-red-50/80 border-2 border-red-200 rounded-3xl p-8 text-center space-y-4">
+        <div className="w-14 h-14 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto">
+          <AlertTriangle className="w-8 h-8" />
+        </div>
+        <h2 className="font-serif font-bold text-xl text-red-900">
+          Unregistered / Invalid QR Code
+        </h2>
+        <p className="text-xs text-red-700">
+          {lookupError || `No registered product passport found for '${activeProductId}'.`}
+        </p>
+        <div className="flex items-center justify-center gap-3 pt-2">
+          <button
+            onClick={() => setIsQRScannerOpen(true)}
+            className="px-5 py-2.5 bg-[#5D634C] text-white rounded-full text-xs font-semibold cursor-pointer"
+          >
+            Scan Another QR
+          </button>
+          <button
+            onClick={() => navigate('/')}
+            className="px-5 py-2.5 bg-white border border-[#DCD7CF] text-[#2C2E29] rounded-full text-xs font-semibold cursor-pointer"
+          >
+            Return to Home
+          </button>
+        </div>
       </div>
     );
   }

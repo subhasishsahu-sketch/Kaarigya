@@ -6,7 +6,7 @@ export type UserRole = 'ARTISAN' | 'BUYER' | 'COOPERATIVE' | 'REVIEWER' | 'ADMIN
 export type ArtisanVerificationStatus = 'UNVERIFIED' | 'PENDING' | 'VERIFIED' | 'REJECTED';
 export type CoopVerificationStatus = 'PENDING' | 'VERIFIED' | 'SUSPENDED';
 export type ProductStatus = 'DRAFT' | 'SUBMITTED' | 'VERIFIED' | 'ACTIVE' | 'SOLD' | 'DISPUTED' | 'ARCHIVED';
-export type EvidenceType = 'WORKSHOP_PHOTO' | 'PROCESS_VIDEO' | 'RAW_MATERIAL_SLIP' | 'AUDIO_TESTIMONY' | 'GI_CERTIFICATE';
+export type EvidenceType = 'PRIMARY_IMAGE' | 'ROI_REFERENCE' | 'WORKSHOP_PHOTO' | 'PROCESS_VIDEO' | 'RAW_MATERIAL_SLIP' | 'AUDIO_TESTIMONY' | 'GI_CERTIFICATE';
 export type PassportStatus = 'ACTIVE' | 'FLAGGED' | 'REVOKED';
 export type PassportTagType = 'QR_PRINT' | 'NFC_STICKER' | 'TAMPER_SEAL';
 export type VerifierRole = 'COOPERATIVE' | 'REVIEWER' | 'ADMIN';
@@ -278,6 +278,8 @@ export interface Notification {
 // API Response Envelope
 export interface ApiResponse<T = any> {
   success: boolean;
+  code?: string;
+  message?: string;
   data?: T;
   error?: {
     code: string;

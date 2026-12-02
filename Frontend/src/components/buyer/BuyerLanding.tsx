@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { TrustBadge, VerificationStatusTag } from '../common/TrustBadge';
 import { SafeImage } from '../common/SafeImage';
+import { parseKalakritiQrPayload } from '../../utils/qrParser';
 
 export const BuyerLanding: React.FC = () => {
   const navigate = useNavigate();
@@ -32,13 +33,22 @@ export const BuyerLanding: React.FC = () => {
 
   const handleVerifySubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (inputProductId.trim()) {
-      const code = inputProductId.trim().toUpperCase();
-      setActiveProductId(code);
+    const raw = inputProductId.trim();
+    if (!raw) {
+      showNotification('Please enter a 7-character Product ID or scan a QR code.', 'info');
+      return;
+    }
+    const parsed = parseKalakritiQrPayload(raw);
+    if (!parsed.code) {
+      navigate(`/verify/${encodeURIComponent(raw)}`);
+      return;
+    }
+    const matchedLocal = products.find(p => p.productId?.toUpperCase() === parsed.code);
+    if (matchedLocal) {
+      setActiveProductId(matchedLocal.productId);
       navigate('/verify-passport');
     } else {
-      setActiveProductId('CRAFT-00124');
-      navigate('/verify-passport');
+      navigate(`/verify/${encodeURIComponent(parsed.code)}`);
     }
   };
 

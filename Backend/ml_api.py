@@ -15,6 +15,8 @@ import json
 import base64
 import urllib.request
 import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 
@@ -25,8 +27,9 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Form, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, HTMLResponse
 
-# Add project root to sys.path
-PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+# Add project root to sys.path (anchored to file location, never CWD)
+PROJECT_ROOT_PATH = Path(__file__).resolve().parent
+PROJECT_ROOT = str(PROJECT_ROOT_PATH)
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
@@ -56,12 +59,13 @@ logging.basicConfig(
 )
 logger = logging.getLogger("KalakritiMLAPI")
 
-# Initialize configuration and directories
-config = load_config(os.path.join(PROJECT_ROOT, "config", "config.yaml") if os.path.exists(os.path.join(PROJECT_ROOT, "config", "config.yaml")) else None)
+# Initialize configuration and directories anchored to PROJECT_ROOT_PATH
+config_path = PROJECT_ROOT_PATH / "config" / "config.yaml"
+config = load_config(str(config_path) if config_path.exists() else None)
 abs_paths = setup_directories(config, PROJECT_ROOT)
-storage_dir = abs_paths.get("fingerprints", os.path.join(PROJECT_ROOT, "data", "fingerprints"))
-keys_dir = os.path.join(PROJECT_ROOT, "keys")
-models_dir = os.path.join(PROJECT_ROOT, "models")
+storage_dir = abs_paths.get("fingerprints", str(PROJECT_ROOT_PATH / "data" / "fingerprints"))
+keys_dir = str(PROJECT_ROOT_PATH / "keys")
+models_dir = str(PROJECT_ROOT_PATH / "models")
 l2_dir = _l2_dir(config, PROJECT_ROOT)
 
 # Initialize registry and load ML model
@@ -80,40 +84,48 @@ if os.path.exists(models_dir):
 
 
 def _ensure_demo_product_enrolled():
-    """Auto-enroll seeded demo product K7B9X3Q with a valid SHA-256 manifest hash if missing."""
+    """Auto-enroll seeded demo product K7B9X3Q with a valid SHA-256 manifest hash if missing or stale."""
     demo_id = "K7B9X3Q"
-    if registry.has_product(demo_id):
+    if registry.is_product_healthy(demo_id):
         return
     candidate_paths = [
-        os.path.join(PROJECT_ROOT, "Test image", "20260820_185844.jpg"),
-        os.path.join(PROJECT_ROOT, "data", "raw", "20260820_185844.jpg"),
+        PROJECT_ROOT_PATH / "data" / "seed_assets" / "K7B9X3Q_ref.jpg",
+        PROJECT_ROOT_PATH / "Test image" / "20260820_185844.jpg",
+        PROJECT_ROOT_PATH / "data" / "raw" / "20260820_185844.jpg",
     ]
-    img_path = next((p for p in candidate_paths if os.path.exists(p)), None)
+    img_path = next((p for p in candidate_paths if p.exists()), None)
     if not img_path:
+        logger.warning(f"No seed image found to auto-enroll demo product {demo_id}.")
         return
     try:
+        os.makedirs(registry.storage_dir, exist_ok=True)
         rec, _ = registry.enroll_from_images(
             product_id=demo_id,
-            image_paths=[img_path],
+            image_paths=[str(img_path)],
             product_name="Sacred Lotus Pipli Applique Tapestry",
             manufacturer_id="KAL-ART-33333",
             category="Applique & Needlework",
             batch_number="CRAFT-OD-2026-00124",
             manufacturing_location="Puri, Odisha",
             config=config,
-            force=False,
+            force=True,
         )
-        logger.info(f"Pre-enrolled demo product {demo_id} (SHA-256: {rec.manifest_hash[:12]}...)")
+        logger.info(f"Pre-enrolled demo product {demo_id} from {img_path.name} (SHA-256: {rec.manifest_hash[:12]}...)")
     except Exception as exc:
         logger.warning(f"Could not auto-enroll demo product {demo_id}: {exc}")
 
 
-_ensure_demo_product_enrolled()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    _ensure_demo_product_enrolled()
+    yield
+
 
 app = FastAPI(
     title="Kalakriti ML Physical Authentication & Layer 2 Intelligence Service",
     description="Microservice providing computer vision fingerprinting, ML authenticity classification, RSA cryptographic identity, and counterfeit intelligence.",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(

@@ -12,6 +12,7 @@ import { sha256 } from '../../utils/cryptoHash';
 import { MLClientService } from '../ai/mlClient.service';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VALID_LOOKUP_CODE_REGEX = /^([A-Z0-9]{7}|CRAFT-[A-Z0-9-]{2,50})$/;
 
 function mapCategoryCode(craftType: string): string {
   const lower = (craftType || '').toLowerCase();
@@ -45,6 +46,10 @@ async function hydratePgProducts(rows: any[]): Promise<Product[]> {
   }
 
   const evByProd = new Map<string, ProductEvidence[]>();
+  const primaryMediaByProd = new Map<string, string>();
+  const workshopMediaByProd = new Map<string, string>();
+  const roiMediaByProd = new Map<string, string>();
+
   for (const e of mediaRes.rows) {
     const arr = evByProd.get(e.product_id) || [];
     arr.push({
@@ -62,6 +67,16 @@ async function hydratePgProducts(rows: any[]): Promise<Product[]> {
       createdAt: new Date(e.created_at).toISOString(),
     });
     evByProd.set(e.product_id, arr);
+
+    if (e.storage_key) {
+      if (e.media_purpose === 'PRIMARY_IMAGE' && !primaryMediaByProd.has(e.product_id)) {
+        primaryMediaByProd.set(e.product_id, e.storage_key);
+      } else if (e.media_purpose === 'WORKSHOP_PHOTO' && !workshopMediaByProd.has(e.product_id)) {
+        workshopMediaByProd.set(e.product_id, e.storage_key);
+      } else if (e.media_purpose === 'ROI_REFERENCE') {
+        roiMediaByProd.set(e.product_id, e.storage_key);
+      }
+    }
   }
 
   return rows.map((r) => ({
@@ -85,8 +100,8 @@ async function hydratePgProducts(rows: any[]): Promise<Product[]> {
     evidence: evByProd.get(r.id) || [],
     verificationUrl: r.verification_url || undefined,
     qrCodeDataUrl: r.qr_code_data_url || undefined,
-    fingerprintImageDataUrl: r.fingerprint_image_data_url || undefined,
-    primaryImageUrl: r.primary_image_url || undefined,
+    fingerprintImageDataUrl: r.fingerprint_image_data_url || roiMediaByProd.get(r.id) || undefined,
+    primaryImageUrl: r.primary_image_url || primaryMediaByProd.get(r.id) || workshopMediaByProd.get(r.id) || roiMediaByProd.get(r.id) || undefined,
     processVideoUrl: r.process_video_url || undefined,
     processVideoStatus: r.process_video_status || undefined,
     processVideoDuration: r.process_video_duration != null ? Number(r.process_video_duration) : undefined,
@@ -210,8 +225,25 @@ export class ProductService {
       createdAt: new Date().toISOString(),
     }));
 
-    const primaryEvidence = evidence.find((e) => e.fileUrl) || (input.image ? { fileUrl: input.image } : null);
-    const primaryImgUrl = primaryEvidence?.fileUrl || input.image || '';
+    const primaryImgUrl =
+      (typeof input.image === 'string' && input.image.trim() ? input.image.trim() : '') ||
+      evidence.find((e) => e.evidenceType === 'PRIMARY_IMAGE' && e.fileUrl)?.fileUrl ||
+      evidence.find((e) => e.fileUrl)?.fileUrl ||
+      '';
+
+    if (primaryImgUrl && !evidence.some((e) => e.evidenceType === 'PRIMARY_IMAGE')) {
+      evidence.unshift({
+        id: isDbConnected() ? crypto.randomUUID() : `ev-${internalId}-primary`,
+        productId: internalId,
+        uploadedBy: user.id,
+        evidenceType: 'PRIMARY_IMAGE',
+        label: 'Registered Product Primary Image',
+        fileUrl: primaryImgUrl,
+        fileHash: sha256(primaryImgUrl + 'PRIMARY_IMAGE'),
+        capturedAt: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+      });
+    }
 
     const publicBaseUrl = process.env.VITE_PUBLIC_URL || process.env.APP_URL || 'http://localhost:3001';
     const verificationUrl = `${publicBaseUrl}/verify/${productId7}`;
@@ -229,14 +261,14 @@ export class ProductService {
     }
 
     let mlRegistration: any = null;
-    if (primaryEvidence?.fileUrl) {
+    if (primaryImgUrl) {
       mlRegistration = await MLClientService.registerProduct({
         productId: productId7,
         name: input.title,
         category: input.craftType,
         location: `${input.originDistrict || ''}, ${input.originState || 'India'}`,
-        imageBase64: primaryEvidence.fileUrl.startsWith('data:') ? primaryEvidence.fileUrl : undefined,
-        imageUrl: !primaryEvidence.fileUrl.startsWith('data:') ? primaryEvidence.fileUrl : undefined,
+        imageBase64: primaryImgUrl.startsWith('data:') ? primaryImgUrl : undefined,
+        imageUrl: !primaryImgUrl.startsWith('data:') ? primaryImgUrl : undefined,
         force: true,
       });
     }
@@ -339,6 +371,25 @@ export class ProductService {
           );
         }
 
+        let roiMediaId: string | null = null;
+        if (mlRegistration?.roi_image_base64) {
+          roiMediaId = crypto.randomUUID();
+          await client.query(
+            `INSERT INTO catalog.product_media (
+              id, product_id, uploaded_by, media_purpose, label, storage_key, sha256_hash, captured_at
+            ) VALUES ($1, $2, $3, 'ROI_REFERENCE', $4, $5, $6, $7)`,
+            [
+              roiMediaId,
+              internalId,
+              user.id,
+              'Extracted Texture ROI Reference',
+              mlRegistration.roi_image_base64,
+              sha256(mlRegistration.roi_image_base64),
+              nowIso,
+            ]
+          );
+        }
+
         const firstGeo = evidence.find((e) => e.geoLat != null && e.geoLng != null);
         await client.query(
           `INSERT INTO catalog.product_locations (product_id, cluster_name, district, state, geo_lat, geo_lng)
@@ -377,7 +428,7 @@ export class ProductService {
             ON CONFLICT (product_id) DO NOTHING`,
             [
               internalId,
-              firstMediaId,
+              roiMediaId || firstMediaId,
               (fs.num_keypoints || 0) >= 8 ? 'KEYPOINT_RICH' : 'LOW_FEATURE',
               0.25,
               0.25,
@@ -482,7 +533,7 @@ export class ProductService {
    * Activates / updates the live-captured ROI texture after Step 7 dual-scan (QR + ROI).
    */
   public static async activateRoi(productIdOrCode: string, roiImageUrl: string, user: AuthUser): Promise<Product> {
-    const product = await this.getProductBy7CharId(productIdOrCode);
+    const product = await this.getProductById(productIdOrCode, user);
     const mlReg = await MLClientService.registerProduct({
       productId: product.productId,
       name: product.title,
@@ -501,33 +552,80 @@ export class ProductService {
       );
     }
 
+    const storedRoiDataUrl = mlReg.roi_image_base64 || roiImageUrl;
+
     if (isDbConnected()) {
       const fs = mlReg.fingerprint_summary || ({} as any);
-      await query(
-        `UPDATE catalog.products
-         SET fingerprint_image_data_url = $2,
-             status = 'ACTIVE',
-             updated_at = NOW()
-         WHERE id = $1`,
-        [product.id, mlReg.roi_image_base64 || roiImageUrl]
-      );
-      await query(
-        `UPDATE catalog.qr_codes SET status = 'ACTIVE', activated_at = COALESCE(activated_at, NOW())
-         WHERE product_id = $1`,
-        [product.id]
-      );
-      await query(
-        `INSERT INTO catalog.roi_fingerprints (product_id, feature_type, spectral_histogram, algorithm_version)
-         VALUES ($1, $2, $3::jsonb, '2.0.0')
-         ON CONFLICT (product_id) DO UPDATE SET
-           feature_type = EXCLUDED.feature_type,
-           spectral_histogram = EXCLUDED.spectral_histogram`,
-        [
-          product.id,
-          (fs.num_keypoints || 0) >= 8 ? 'KEYPOINT_RICH' : 'LOW_FEATURE',
-          JSON.stringify(fs),
-        ]
-      );
+      const roiMediaId = await withTransaction(async (client) => {
+        await client.query(
+          `UPDATE catalog.products
+           SET fingerprint_image_data_url = $2,
+               primary_image_url = COALESCE(NULLIF(primary_image_url, ''), $3),
+               status = 'ACTIVE',
+               updated_at = NOW()
+           WHERE id = $1`,
+          [product.id, storedRoiDataUrl, roiImageUrl]
+        );
+
+        const existingRoiMedia = await client.query(
+          `SELECT id FROM catalog.product_media
+           WHERE product_id = $1 AND media_purpose = 'ROI_REFERENCE'
+           LIMIT 1`,
+          [product.id]
+        );
+
+        let mediaId: string;
+        if (existingRoiMedia.rows.length > 0) {
+          mediaId = existingRoiMedia.rows[0].id;
+          await client.query(
+            `UPDATE catalog.product_media
+             SET storage_key = $2,
+                 sha256_hash = $3,
+                 captured_at = NOW()
+             WHERE id = $1`,
+            [mediaId, roiImageUrl, sha256(roiImageUrl)]
+          );
+        } else {
+          mediaId = crypto.randomUUID();
+          await client.query(
+            `INSERT INTO catalog.product_media (
+              id, product_id, uploaded_by, media_purpose, label, storage_key, sha256_hash, captured_at
+            ) VALUES ($1, $2, $3, 'ROI_REFERENCE', $4, $5, $6, NOW())`,
+            [
+              mediaId,
+              product.id,
+              user.id,
+              'Step 7 Captured ROI Reference',
+              roiImageUrl,
+              sha256(roiImageUrl),
+            ]
+          );
+        }
+
+        await client.query(
+          `UPDATE catalog.qr_codes SET status = 'ACTIVE', activated_at = COALESCE(activated_at, NOW())
+           WHERE product_id = $1`,
+          [product.id]
+        );
+
+        await client.query(
+          `INSERT INTO catalog.roi_fingerprints (product_id, media_id, feature_type, spectral_histogram, algorithm_version)
+           VALUES ($1, $2, $3, $4::jsonb, '2.0.0')
+           ON CONFLICT (product_id) DO UPDATE SET
+             media_id = EXCLUDED.media_id,
+             feature_type = EXCLUDED.feature_type,
+             spectral_histogram = EXCLUDED.spectral_histogram`,
+          [
+            product.id,
+            mediaId,
+            (fs.num_keypoints || 0) >= 8 ? 'KEYPOINT_RICH' : 'LOW_FEATURE',
+            JSON.stringify(fs),
+          ]
+        );
+
+        return mediaId;
+      });
+
       await ProvenanceService.recordEvent({
         productId: product.id,
         actorId: user.id,
@@ -536,6 +634,7 @@ export class ProductService {
         eventType: 'EVIDENCE_ADDED',
         metadata: {
           stage: 'STEP7_DUAL_SCAN_ROI',
+          mediaId: roiMediaId,
           manifestHash: mlReg.manifest_hash,
           numKeypoints: fs.num_keypoints,
         },
@@ -543,7 +642,28 @@ export class ProductService {
       return this.getProductById(product.id, user);
     }
 
-    product.fingerprintImageDataUrl = mlReg.roi_image_base64 || roiImageUrl;
+    product.fingerprintImageDataUrl = storedRoiDataUrl;
+    if (!product.primaryImageUrl) {
+      product.primaryImageUrl = roiImageUrl;
+    }
+    product.evidence = product.evidence || [];
+    const existingEv = product.evidence.find((e) => e.evidenceType === 'ROI_REFERENCE');
+    if (existingEv) {
+      existingEv.fileUrl = roiImageUrl;
+      existingEv.fileHash = sha256(roiImageUrl);
+    } else {
+      product.evidence.push({
+        id: `ev-${product.id}-roi`,
+        productId: product.id,
+        uploadedBy: user.id,
+        evidenceType: 'ROI_REFERENCE',
+        label: 'Step 7 Captured ROI Reference',
+        fileUrl: roiImageUrl,
+        fileHash: sha256(roiImageUrl),
+        capturedAt: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+      });
+    }
     product.status = 'ACTIVE';
     product.updatedAt = new Date().toISOString();
     return product;
@@ -552,34 +672,49 @@ export class ProductService {
   public static async getProductBy7CharId(code: string): Promise<Product> {
     const cleanCode = (code || '').trim().toUpperCase();
 
+    if (!cleanCode || !VALID_LOOKUP_CODE_REGEX.test(cleanCode)) {
+      throw new AppError(
+        ERROR_CODES.QR_INVALID,
+        'Invalid QR code format. Not a registered Kalakriti tag.',
+        400
+      );
+    }
+
     if (isDbConnected()) {
       const res = await query(
         `${PRODUCT_SELECT_SQL}
          WHERE UPPER(p.qr_id_7char) = $1
             OR UPPER(p.product_code) = $1
-            OR p.id::text = $2
          LIMIT 1`,
-        [cleanCode, code.trim()]
+        [cleanCode]
       );
       if (res.rows.length > 0) {
         const hydrated = await hydratePgProducts(res.rows);
         return hydrated[0];
       }
-      throw new AppError(ERROR_CODES.NOT_FOUND, `Product ID '${code}' is not registered in the Kalakriti database.`, 404);
+      throw new AppError(
+        ERROR_CODES.QR_NOT_FOUND,
+        `Product ID '${cleanCode}' is not registered in the Kalakriti database.`,
+        404
+      );
     }
 
     const internalId = db.productsBy7CharId.get(cleanCode);
     let product: Product | undefined = internalId ? db.products.get(internalId) : db.products.get(cleanCode);
     if (!product) {
       for (const p of db.products.values()) {
-        if (p.productId?.toUpperCase() === cleanCode || p.productCode?.toUpperCase() === cleanCode || p.id === code) {
+        if (p.productId?.toUpperCase() === cleanCode || p.productCode?.toUpperCase() === cleanCode) {
           product = p;
           break;
         }
       }
     }
     if (!product) {
-      throw new AppError(ERROR_CODES.NOT_FOUND, `Product ID '${code}' is not registered in the Kalakriti database.`, 404);
+      throw new AppError(
+        ERROR_CODES.QR_NOT_FOUND,
+        `Product ID '${cleanCode}' is not registered in the Kalakriti database.`,
+        404
+      );
     }
     return product;
   }
@@ -599,6 +734,9 @@ export class ProductService {
 
     const product = db.products.get(productId);
     if (!product) {
+      if (!UUID_REGEX.test(productId) && !productId.startsWith('prod-')) {
+        return this.getProductBy7CharId(productId);
+      }
       throw new AppError(ERROR_CODES.NOT_FOUND, `Product with ID '${productId}' was not found.`, 404);
     }
     return product;
@@ -741,9 +879,9 @@ export class ProductService {
 
   public static async listProducts(): Promise<Product[]> {
     if (isDbConnected()) {
-      const res = await query(`${PRODUCT_SELECT_SQL} ORDER BY p.created_at DESC`);
+      const res = await query(`${PRODUCT_SELECT_SQL} WHERE p.status != 'ARCHIVED' ORDER BY p.created_at DESC`);
       return hydratePgProducts(res.rows);
     }
-    return Array.from(db.products.values());
+    return Array.from(db.products.values()).filter((p) => p.status !== 'ARCHIVED');
   }
 }

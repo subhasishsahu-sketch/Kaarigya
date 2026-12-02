@@ -76,3 +76,19 @@ def test_delete_product(temp_registry, synthetic_textured_image, temp_dir):
     assert deleted is True
     assert temp_registry.has_product("P_DEL_01") is False
     assert temp_registry.get_product("P_DEL_01") is None
+
+
+def test_missing_npz_detected_as_unhealthy(temp_registry, synthetic_textured_image, temp_dir):
+    """Test that deleting the .npz file makes has_product and is_product_healthy return False."""
+    img_path = os.path.join(temp_dir, "ref_stale.jpg")
+    cv2.imwrite(img_path, synthetic_textured_image)
+
+    temp_registry.enroll_from_images("P_STALE_01", [img_path])
+    assert temp_registry.has_product("P_STALE_01") is True
+    assert temp_registry.is_product_healthy("P_STALE_01") is True
+
+    fp_path = os.path.join(temp_registry.storage_dir, "P_STALE_01_fingerprint.npz")
+    os.remove(fp_path)
+
+    assert temp_registry.has_product("P_STALE_01") is False
+    assert temp_registry.is_product_healthy("P_STALE_01") is False

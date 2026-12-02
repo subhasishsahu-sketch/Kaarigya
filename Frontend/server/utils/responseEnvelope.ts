@@ -19,6 +19,8 @@ export function sendError(
 ): Response {
   const response: ApiResponse = {
     success: false,
+    code,
+    message,
     error: {
       code,
       message,

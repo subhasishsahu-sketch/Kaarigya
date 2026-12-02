@@ -30,9 +30,10 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   const json = await response.json().catch(() => ({}));
 
   if (!response.ok || !json.success) {
-    const errorMsg = json?.error?.message || json?.detail || `API request failed (${response.status})`;
+    const errorMsg = json?.error?.message || json?.message || json?.detail || `API request failed (${response.status})`;
     const error = new Error(errorMsg);
-    (error as any).code = json?.error?.code;
+    (error as any).status = response.status;
+    (error as any).code = json?.error?.code || json?.code;
     (error as any).details = json?.error?.details;
     throw error;
   }

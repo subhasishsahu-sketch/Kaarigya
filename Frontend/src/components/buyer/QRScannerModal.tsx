@@ -14,13 +14,14 @@ import {
   RefreshCw 
 } from 'lucide-react';
 import { api } from '../../services/api';
+import { parseKalakritiQrPayload } from '../../utils/qrParser';
 
 export const QRScannerModal: React.FC = () => {
   const { 
     isQRScannerOpen, 
     setIsQRScannerOpen, 
     setActiveProductId,
-    products, 
+    upsertBackendProduct,
     showNotification,
     t,
     language 
@@ -30,6 +31,7 @@ export const QRScannerModal: React.FC = () => {
   const [scanState, setScanState] = useState<'scanning' | 'verifying' | 'success' | 'flagged' | 'error'>('scanning');
   const [verificationStep, setVerificationStep] = useState<number>(0);
   const [scannedCode, setScannedCode] = useState<string>('');
+  const [errorMessage, setErrorMessage] = useState<string>('');
   const [cameraActive, setCameraActive] = useState<boolean>(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
@@ -39,43 +41,9 @@ export const QRScannerModal: React.FC = () => {
   const isProcessingRef = useRef<boolean>(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Parse product ID from arbitrary QR raw payload
+  // Parse product ID strictly from QR raw payload
   const parseQrContent = (rawData: string): string | null => {
-    if (!rawData) return null;
-    const clean = rawData.trim();
-    
-    // Check if URL (e.g. http://localhost:3001/verify/CRAFT-00124 or /verify/CRAFT-00124)
-    if (clean.includes('/verify/')) {
-      const parts = clean.split('/verify/');
-      if (parts[1]) {
-        return parts[1].split('?')[0].split('#')[0].trim().toUpperCase();
-      }
-    }
-
-    // Check if JSON payload (e.g. {"productId": "CRAFT-00124"})
-    if (clean.startsWith('{') && clean.endsWith('}')) {
-      try {
-        const obj = JSON.parse(clean);
-        if (obj.productId) return String(obj.productId).toUpperCase();
-        if (obj.code) return String(obj.code).toUpperCase();
-        if (obj.id) return String(obj.id).toUpperCase();
-      } catch (e) {
-        // ignore
-      }
-    }
-
-    // Direct product ID match (e.g. CRAFT-00124, CRAFT-OD-2026-00124)
-    const craftMatch = clean.match(/CRAFT-[A-Z0-9-]+/i);
-    if (craftMatch) {
-      return craftMatch[0].toUpperCase();
-    }
-
-    // If alphanumeric code between 5 and 30 chars
-    if (/^[A-Z0-9-]{5,30}$/i.test(clean)) {
-      return clean.toUpperCase();
-    }
-
-    return clean;
+    return parseKalakritiQrPayload(rawData).code;
   };
 
   // Stop camera tracks & scan loop
@@ -215,45 +183,44 @@ export const QRScannerModal: React.FC = () => {
     console.log('[QR] Processing QR Raw Payload:', rawData);
     stopCamera();
 
-    const productId = parseQrContent(rawData);
-    if (!productId) {
+    const parsed = parseKalakritiQrPayload(rawData);
+    if (!parsed.code) {
       console.warn('[QR ERROR] Invalid QR payload format:', rawData);
-      showNotification(t.invalidQrFormat || 'Invalid QR Code payload format.', 'error');
+      setScannedCode(rawData.trim());
+      setErrorMessage(parsed.errorReason || 'Invalid QR code format. Not a registered Kalakriti tag.');
+      setScanState('error');
+      showNotification(t.invalidQrFormat || 'Unregistered / Invalid QR Code.', 'error');
       isProcessingRef.current = false;
       return;
     }
 
-    console.log('[QR] Extracted Product ID:', productId);
-    executeAuthenticationPipeline(productId);
+    console.log('[QR] Extracted Product ID:', parsed.code);
+    executeAuthenticationPipeline(parsed.code);
   };
 
   // Complete Downstream Authentication Pipeline Execution
   const executeAuthenticationPipeline = (productId: string) => {
     console.log('[QR] Starting backend authentication pipeline for Product ID:', productId);
     setScannedCode(productId);
+    setErrorMessage('');
     setScanState('verifying');
     setVerificationStep(1);
 
     // Sequence of verification steps
-    setTimeout(() => setVerificationStep(2), 400);
-    setTimeout(() => setVerificationStep(3), 800);
-    setTimeout(() => setVerificationStep(4), 1200);
+    setTimeout(() => setVerificationStep(2), 300);
+    setTimeout(() => setVerificationStep(3), 600);
+    setTimeout(() => setVerificationStep(4), 900);
 
     setTimeout(async () => {
-      const isSuspicious = productId === 'CRAFT-00999' || productId.includes('999');
-
       try {
-        // Look up product via API / Context database
         console.log('[QR] Calling api.products.lookupByCode for Product ID:', productId);
-        let backendProduct = null;
-        try {
-          backendProduct = await api.products.lookupByCode(productId);
-          console.log('[QR] Backend product record retrieved successfully:', backendProduct);
-        } catch (e) {
-          console.warn('[QR] Backend API product lookup notice (using fallback product context):', e);
-          backendProduct = products.find(p => p.productId === productId || p.id === productId);
-        }
+        const backendProduct = await api.products.lookupByCode(productId);
+        console.log('[QR] Backend product record retrieved successfully:', backendProduct);
 
+        const resolvedCode = backendProduct.productId || productId;
+        upsertBackendProduct(backendProduct);
+
+        const isSuspicious = backendProduct.status === 'DISPUTED' || resolvedCode === 'CRAFT-00999';
         if (isSuspicious) {
           console.warn('[QR RESULT] Product flagged as SUSPICIOUS/COUNTERFEIT.');
           setScanState('flagged');
@@ -264,32 +231,20 @@ export const QRScannerModal: React.FC = () => {
 
         setTimeout(() => {
           setIsQRScannerOpen(false);
-          setActiveProductId(productId);
+          setActiveProductId(resolvedCode);
           if (isSuspicious) {
             navigate('/counterfeit-alert');
           } else {
             navigate('/verify-passport');
           }
-        }, 900);
-      } catch (err) {
-        console.error('[QR ERROR] Downstream authentication pipeline failed:', err);
-        if (isSuspicious) {
-          setScanState('flagged');
-          setTimeout(() => {
-            setIsQRScannerOpen(false);
-            setActiveProductId(productId);
-            navigate('/counterfeit-alert');
-          }, 900);
-        } else {
-          setScanState('success');
-          setTimeout(() => {
-            setIsQRScannerOpen(false);
-            setActiveProductId(productId);
-            navigate('/verify-passport');
-          }, 900);
-        }
+        }, 800);
+      } catch (err: any) {
+        console.warn('[QR ERROR] Product lookup failed:', err?.code, err?.message);
+        setErrorMessage(err?.message || 'This QR code is not registered in the Kalakriti database.');
+        setScanState('error');
+        isProcessingRef.current = false;
       }
-    }, 1600);
+    }, 1100);
   };
 
   // Upload QR Image handler (supports PNG, JPG, JPEG)
@@ -472,6 +427,51 @@ export const QRScannerModal: React.FC = () => {
               </div>
             )}
 
+            {/* Unregistered / Invalid QR Code Error State */}
+            {scanState === 'error' && (
+              <div className="absolute inset-0 bg-[#7A2E25]/95 flex flex-col items-center justify-center p-5 text-white text-center space-y-3 z-20">
+                <ShieldAlert className="w-10 h-10 text-white" />
+                <div className="space-y-1">
+                  <p className="font-serif italic font-bold text-base">
+                    Unregistered / Invalid QR Code
+                  </p>
+                  <p className="text-xs text-white/90 max-w-xs leading-relaxed">
+                    {errorMessage || 'This QR code is not a valid Kalakriti product tag.'}
+                  </p>
+                  {scannedCode && (
+                    <p className="text-[10px] font-mono text-white/75 truncate max-w-[260px] mx-auto">
+                      Payload: {scannedCode}
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      isProcessingRef.current = false;
+                      setErrorMessage('');
+                      setScannedCode('');
+                      setScanState('scanning');
+                    }}
+                    className="inline-flex items-center space-x-1.5 px-4 py-1.5 rounded-full bg-white text-[#7A2E25] text-xs font-bold hover:bg-[#FAF8F5] cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Scan Another QR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopCamera();
+                      setIsQRScannerOpen(false);
+                    }}
+                    className="px-4 py-1.5 rounded-full bg-white/15 text-white text-xs font-semibold hover:bg-white/25 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            )}
+
           </div>
 
           <p className="text-center text-xs text-[#73776A]">
@@ -487,35 +487,27 @@ export const QRScannerModal: React.FC = () => {
             
             <div className="grid grid-cols-2 gap-2">
               <button
-                onClick={() => handleDecodedQr('CRAFT-00124')}
+                onClick={() => handleDecodedQr('K7B9X3Q')}
                 className="p-3 text-left rounded-2xl bg-[#FAF8F5] hover:bg-[#E8E4DD] border border-[#DCD7CF] transition-colors text-xs cursor-pointer"
               >
-                <span className="font-bold text-[#2C2E29] block">CRAFT-00124</span>
+                <span className="font-bold text-[#2C2E29] block">K7B9X3Q</span>
                 <span className="text-[10px] text-[#73776A]">Pipli Appliqué (Authentic)</span>
               </button>
 
               <button
-                onClick={() => handleDecodedQr('CRAFT-00125')}
+                onClick={() => handleDecodedQr('CRAFT-OD-2026-00124')}
                 className="p-3 text-left rounded-2xl bg-[#FAF8F5] hover:bg-[#E8E4DD] border border-[#DCD7CF] transition-colors text-xs cursor-pointer"
               >
-                <span className="font-bold text-[#2C2E29] block">CRAFT-00125</span>
-                <span className="text-[10px] text-[#73776A]">Dhokra Bell Metal (Authentic)</span>
+                <span className="font-bold text-[#2C2E29] block">CRAFT-OD-2026-00124</span>
+                <span className="text-[10px] text-[#73776A]">Full Code Lookup</span>
               </button>
 
               <button
-                onClick={() => handleDecodedQr('CRAFT-00126')}
-                className="p-3 text-left rounded-2xl bg-[#FAF8F5] hover:bg-[#E8E4DD] border border-[#DCD7CF] transition-colors text-xs cursor-pointer"
+                onClick={() => handleDecodedQr('https://example.com')}
+                className="p-3 text-left rounded-2xl bg-[#A25247]/10 hover:bg-[#A25247]/15 border border-[#A25247]/30 transition-colors text-xs text-[#A25247] cursor-pointer col-span-2"
               >
-                <span className="font-bold text-[#2C2E29] block">CRAFT-00126</span>
-                <span className="text-[10px] text-[#73776A]">Sambalpuri Ikat (Silk Mark)</span>
-              </button>
-
-              <button
-                onClick={() => handleDecodedQr('CRAFT-00999')}
-                className="p-3 text-left rounded-2xl bg-[#A25247]/10 hover:bg-[#A25247]/15 border border-[#A25247]/30 transition-colors text-xs text-[#A25247] cursor-pointer"
-              >
-                <span className="font-bold block">CRAFT-00999</span>
-                <span className="text-[10px] text-[#A25247]/80">Flagged Copy</span>
+                <span className="font-bold block">https://example.com</span>
+                <span className="text-[10px] text-[#A25247]/80">Test Unknown / Invalid QR Rejection</span>
               </button>
             </div>
           </div>

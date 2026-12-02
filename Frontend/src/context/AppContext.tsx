@@ -57,6 +57,8 @@ interface AppContextType {
   acceptArtisan: (artisanId: string) => Promise<any>;
   rejectArtisan: (artisanId: string) => Promise<any>;
   registerNewProduct: (productData: Partial<ProductPassport>) => ProductPassport;
+  refreshProducts: () => Promise<void>;
+  upsertBackendProduct: (backendProduct: any) => ProductPassport;
   approveProductVerification: (productId: string, notes?: string) => void;
   rejectProductVerification: (productId: string, reason?: string) => void;
   flagProductSuspicious: (productId: string, reasons: string[]) => void;
@@ -214,6 +216,123 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isPhysicalMatchOpen, setIsPhysicalMatchOpen] = useState<boolean>(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
+  const mapBackendProductToPassport = (bp: any, existing?: ProductPassport): ProductPassport => {
+    const code = bp.productId || bp.productCode || bp.id;
+    const mappedEvidence: EvidenceItem[] = Array.isArray(bp.evidence) && bp.evidence.length > 0
+      ? bp.evidence
+          .filter((ev: any) => ev?.fileUrl)
+          .map((ev: any, idx: number) => ({
+            id: ev.id || `ev-${code}-${idx}`,
+            url: ev.fileUrl,
+            category: ev.evidenceType === 'ROI_REFERENCE' ? 'makers_mark' : 'finished',
+            label: ev.label || 'Registered Craft Evidence',
+            timestamp: ev.capturedAt ? String(ev.capturedAt).split('T')[0] : new Date().toISOString().split('T')[0],
+            geoTag: ev.geoTagLabel || `${bp.originDistrict || ''}, ${bp.originState || ''}`.replace(/^,\s*|,\s*$/g, ''),
+          }))
+      : existing?.evidenceImages || [];
+
+    const resolvedPrimaryImage =
+      bp.primaryImageUrl ||
+      bp.evidence?.find((e: any) => e.evidenceType === 'PRIMARY_IMAGE' && e.fileUrl)?.fileUrl ||
+      bp.evidence?.find((e: any) => e.evidenceType === 'WORKSHOP_PHOTO' && e.fileUrl)?.fileUrl ||
+      bp.fingerprintImageDataUrl ||
+      existing?.primaryImage ||
+      '';
+
+    const baseTemplate = existing || mockProducts[0];
+    const resolvedArtisan: ArtisanProfile = bp.artisan
+      ? {
+          ...(baseTemplate?.artisan || mockArtisans[0]),
+          id: bp.artisan.id || bp.artisanId || baseTemplate?.artisan?.id || 'artisan-01',
+          name: bp.artisan.fullName || baseTemplate?.artisan?.name || 'Verified Artisan',
+          location: bp.artisan.clusterName || `${bp.originDistrict || ''}, ${bp.originState || ''}`.replace(/^,\s*|,\s*$/g, '') || 'Craft Cluster',
+          district: bp.artisan.district || bp.originDistrict || 'Craft District',
+          state: bp.artisan.regionState || bp.originState || 'India',
+          experienceYears: Number(bp.artisan.experienceYears || baseTemplate?.artisan?.experienceYears || 5),
+          cooperativeName: bp.cooperative?.name || baseTemplate?.artisan?.cooperativeName || 'Artisan Cooperative Guild',
+          cooperativeId: bp.cooperativeId || baseTemplate?.artisan?.cooperativeId || '',
+        }
+      : baseTemplate?.artisan || mockArtisans[0];
+
+    return {
+      ...baseTemplate,
+      id: bp.id || existing?.id || `prod-${code}`,
+      productId: code,
+      name: bp.title || existing?.name || code,
+      craftCategory: bp.craftType || existing?.craftCategory || 'Traditional Handcraft',
+      productType: bp.craftType || existing?.productType || 'Artisan Craft',
+      description: bp.description || existing?.description || '',
+      artisan: resolvedArtisan,
+      materials: Array.isArray(bp.materials) && bp.materials.length > 0
+        ? bp.materials.map((m: any) => m.name || m)
+        : existing?.materials || [],
+      techniques: bp.technique ? [bp.technique] : existing?.techniques || ['Traditional Handcrafting'],
+      creationDate: bp.creationDate || existing?.creationDate || new Date().toISOString().split('T')[0],
+      primaryImage: resolvedPrimaryImage,
+      evidenceImages: mappedEvidence.length > 0
+        ? mappedEvidence
+        : resolvedPrimaryImage
+          ? [{ id: `ev-primary-${code}`, url: resolvedPrimaryImage, category: 'finished', label: 'Primary Registered Photo', timestamp: 'Registered' }]
+          : [],
+      verificationUrl: bp.verificationUrl || existing?.verificationUrl,
+      qrCodeDataUrl: bp.qrCodeDataUrl || existing?.qrCodeDataUrl,
+      qrCodeUrl: bp.qrCodeDataUrl || existing?.qrCodeUrl || '',
+      fingerprintImageDataUrl: bp.fingerprintImageDataUrl || existing?.fingerprintImageDataUrl,
+      processVideoUrl: bp.processVideoUrl || existing?.processVideoUrl,
+      processVideoStatus: bp.processVideoStatus || existing?.processVideoStatus,
+      processVideoDuration: bp.processVideoDuration ?? existing?.processVideoDuration,
+      processVideoTimestamp: bp.processVideoTimestamp || existing?.processVideoTimestamp,
+      status: bp.status === 'DISPUTED' ? 'flagged' : bp.status === 'DRAFT' ? 'pending' : 'verified',
+    };
+  };
+
+  const mergeBackendProductsIntoState = (backendProducts: any[]) => {
+    if (!Array.isArray(backendProducts) || backendProducts.length === 0) return;
+    setProducts(prev => {
+      const merged = [...prev];
+      for (const bp of backendProducts) {
+        const code = bp.productId || bp.productCode;
+        if (!code) continue;
+        const idx = merged.findIndex(p => p.productId === code || p.id === bp.id);
+        if (idx >= 0) {
+          merged[idx] = mapBackendProductToPassport(bp, merged[idx]);
+        } else {
+          merged.unshift(mapBackendProductToPassport(bp));
+        }
+      }
+      return merged;
+    });
+  };
+
+  const refreshProducts = async () => {
+    try {
+      const { api } = await import('../services/api');
+      const backendProducts = await api.products.list();
+      mergeBackendProductsIntoState(backendProducts);
+    } catch {
+      // Ignore transient offline error
+    }
+  };
+
+  const upsertBackendProduct = (bp: any): ProductPassport => {
+    let mapped!: ProductPassport;
+    setProducts(prev => {
+      const code = bp.productId || bp.productCode || bp.id;
+      const idx = prev.findIndex(p => p.productId === code || p.id === bp.id);
+      mapped = mapBackendProductToPassport(bp, idx >= 0 ? prev[idx] : undefined);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = mapped;
+        return copy;
+      }
+      return [mapped, ...prev];
+    });
+    if (!mapped) {
+      mapped = mapBackendProductToPassport(bp);
+    }
+    return mapped;
+  };
+
   // Hydrate live state from backend /api/* (preserving fallback mock data if offline)
   useEffect(() => {
     let cancelled = false;
@@ -258,45 +377,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         if (Array.isArray(backendProducts) && backendProducts.length > 0) {
-          setProducts(prev => {
-            const byCode = new Map(prev.map(p => [p.productId, p]));
-            const merged = [...prev];
-            for (const bp of backendProducts) {
-              const code = bp.productId || bp.productCode;
-              if (!code) continue;
-              if (!byCode.has(code)) {
-                merged.unshift({
-                  ...(prev[0] || ({} as ProductPassport)),
-                  id: bp.id,
-                  productId: code,
-                  name: bp.title,
-                  craftCategory: bp.craftType,
-                  productType: bp.craftType,
-                  description: bp.description || '',
-                  materials: Array.isArray(bp.materials) ? bp.materials.map((m: any) => m.name || m) : [],
-                  techniques: [bp.technique || 'Traditional Handcrafting'],
-                  creationDate: bp.creationDate || new Date().toISOString().split('T')[0],
-                  primaryImage: bp.primaryImageUrl || prev[0]?.primaryImage || '',
-                  verificationUrl: bp.verificationUrl,
-                  qrCodeDataUrl: bp.qrCodeDataUrl,
-                  fingerprintImageDataUrl: bp.fingerprintImageDataUrl,
-                  status: bp.status === 'DISPUTED' ? 'flagged' : bp.status === 'DRAFT' ? 'pending' : 'verified'
-                });
-              } else {
-                const idx = merged.findIndex(p => p.productId === code);
-                if (idx >= 0) {
-                  merged[idx] = {
-                    ...merged[idx],
-                    id: bp.id || merged[idx].id,
-                    verificationUrl: bp.verificationUrl || merged[idx].verificationUrl,
-                    qrCodeDataUrl: bp.qrCodeDataUrl || merged[idx].qrCodeDataUrl,
-                    fingerprintImageDataUrl: bp.fingerprintImageDataUrl || merged[idx].fingerprintImageDataUrl
-                  };
-                }
-              }
-            }
-            return merged;
-          });
+          mergeBackendProductsIntoState(backendProducts);
         }
 
         if (authToken) {
@@ -647,7 +728,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
 
-  const activeProduct = products.find(p => p.productId === activeProductId) || products[0];
+  const activeProduct = products.find(
+    p => p.productId?.toUpperCase() === activeProductId?.toUpperCase() || p.id === activeProductId
+  );
 
   const registerNewProduct = (data: Partial<ProductPassport>): ProductPassport => {
     const newIdCode = data.productId || `CRAFT-00${124 + products.length}`;
@@ -1073,6 +1156,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         acceptArtisan,
         rejectArtisan,
         registerNewProduct,
+        refreshProducts,
+        upsertBackendProduct,
         approveProductVerification,
         rejectProductVerification,
         flagProductSuspicious,

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import jsQR from 'jsqr';
 import { useApp } from '../../context/AppContext';
 import { 
@@ -36,10 +37,13 @@ import { api } from '../../services/api';
 import { AuthenticationLabel } from '../label/AuthenticationLabel';
 
 export const ProductRegisterWizard: React.FC = () => {
+  const routerNavigate = useNavigate();
   const { 
     currentArtisan, 
-    registerNewProduct, 
-    navigate, 
+    registerNewProduct,
+    refreshProducts,
+    upsertBackendProduct,
+    setActiveProductId,
     showNotification,
     t,
     language 
@@ -221,6 +225,54 @@ export const ProductRegisterWizard: React.FC = () => {
     showNotification(`Captured evidence: ${label}`, 'success');
   };
 
+  const handleUploadPrimaryProductPhoto = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const rawDataUrl = ev.target?.result as string;
+      if (!rawDataUrl) return;
+
+      const img = new Image();
+      img.onload = () => {
+        // Resize only if huge so PostgreSQL storage & transfer stay fast while preserving crisp detail
+        const maxDim = 1280;
+        let targetW = img.width;
+        let targetH = img.height;
+        if (targetW > maxDim || targetH > maxDim) {
+          const scale = maxDim / Math.max(targetW, targetH);
+          targetW = Math.round(targetW * scale);
+          targetH = Math.round(targetH * scale);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        const finalUrl = ctx
+          ? (ctx.drawImage(img, 0, 0, targetW, targetH), canvas.toDataURL('image/jpeg', 0.85))
+          : rawDataUrl;
+
+        const uploadedPrimary: EvidenceItem = {
+          id: `ev-primary-${Date.now()}`,
+          url: finalUrl,
+          category: 'finished',
+          label: file.name ? `Product Photo (${file.name})` : 'Registered Product Primary Photo',
+          timestamp: 'Just now',
+          geoTag: `${currentArtisan.location}`
+        };
+
+        setEvidenceList(prev => {
+          const rest = prev.filter((_, idx) => idx !== 0);
+          return [uploadedPrimary, ...rest];
+        });
+        showNotification('Primary product photo uploaded and ready for registration.', 'success');
+      };
+      img.onerror = () => {
+        showNotification('Could not read the selected image file.', 'error');
+      };
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleConfirmLocation = (loc: CreationLocation, pubLoc: PublicLocation) => {
     setCreationLocation(loc);
     setPublicLocation(pubLoc);
@@ -246,8 +298,8 @@ export const ProductRegisterWizard: React.FC = () => {
         technique: selectedTechnique,
         originState: currentArtisan.state || 'Odisha',
         originDistrict: currentArtisan.district || 'Puri',
-        evidence: evidenceList.map(ev => ({
-          evidenceType: ev.category === 'finished' ? 'WORKSHOP_PHOTO' : 'PROCESS_VIDEO',
+        evidence: evidenceList.map((ev, idx) => ({
+          evidenceType: idx === 0 ? 'PRIMARY_IMAGE' : 'WORKSHOP_PHOTO',
           label: ev.label,
           fileUrl: ev.url,
           geoTagLabel: ev.geoTag
@@ -482,41 +534,45 @@ export const ProductRegisterWizard: React.FC = () => {
 
       let activatedProduct = registeredBackendProduct;
       if (registeredBackendProduct?.id && roiImg) {
-        try {
-          activatedProduct = await api.products.activateRoi(registeredBackendProduct.id, roiImg);
-        } catch (roiErr) {
-          console.warn('ROI activation sync notice:', roiErr);
-        }
+        activatedProduct = await api.products.activateRoi(registeredBackendProduct.id, roiImg);
+        setRegisteredBackendProduct(activatedProduct);
       }
 
-      const newPass = registerNewProduct({
-        id: activatedProduct?.id,
-        name,
-        productId: finalProductId,
-        craftCategory,
-        productType,
-        description,
-        materials: selectedMaterials,
-        techniques: [selectedTechnique],
-        productionDuration,
-        price: {
-          retail: retailPrice,
-          artisanCompensation,
-          cooperativeShare,
-          rawMaterialsLogistics,
-          currency: 'INR'
-        },
-        creationLocation,
-        publicLocation,
-        locationConsistency: creationLocation ? 'consistent' : 'not_recorded',
-        primaryImage: primaryImg,
-        evidenceImages: evidenceList,
-        qrCodeUrl: activatedProduct?.qrCodeDataUrl || registeredBackendProduct?.qrCodeDataUrl,
-        fingerprintImageDataUrl: activatedProduct?.fingerprintImageDataUrl || roiImg,
-        processVideoUrl: processVideoUrl || undefined,
-        processVideoDuration: processVideoDuration || undefined,
-        processVideoStatus: processVideoUrl ? 'SUBMITTED' : undefined
-      });
+      let newPass: ProductPassport;
+      if (activatedProduct) {
+        newPass = upsertBackendProduct(activatedProduct);
+        setActiveProductId(newPass.productId);
+        await refreshProducts();
+      } else {
+        newPass = registerNewProduct({
+          id: registeredBackendProduct?.id,
+          name,
+          productId: finalProductId,
+          craftCategory,
+          productType,
+          description,
+          materials: selectedMaterials,
+          techniques: [selectedTechnique],
+          productionDuration,
+          price: {
+            retail: retailPrice,
+            artisanCompensation,
+            cooperativeShare,
+            rawMaterialsLogistics,
+            currency: 'INR'
+          },
+          creationLocation,
+          publicLocation,
+          locationConsistency: creationLocation ? 'consistent' : 'not_recorded',
+          primaryImage: primaryImg,
+          evidenceImages: evidenceList,
+          qrCodeUrl: registeredBackendProduct?.qrCodeDataUrl,
+          fingerprintImageDataUrl: roiImg,
+          processVideoUrl: processVideoUrl || undefined,
+          processVideoDuration: processVideoDuration || undefined,
+          processVideoStatus: processVideoUrl ? 'SUBMITTED' : undefined
+        });
+      }
 
       setCreatedPassport(newPass);
       setPhysicalStage('COMPLETE');
@@ -579,7 +635,7 @@ export const ProductRegisterWizard: React.FC = () => {
           </div>
 
           <button
-            onClick={() => navigate('/artisan/dashboard')}
+            onClick={() => routerNavigate('/artisan/dashboard')}
             className="px-6 py-3 bg-[#5D634C] text-white font-bold text-xs rounded-full hover:bg-[#4A4F3C] transition-all shadow-xs cursor-pointer inline-flex items-center space-x-2"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -661,19 +717,22 @@ export const ProductRegisterWizard: React.FC = () => {
           {/* Action Buttons */}
           <div className="flex flex-col sm:flex-row gap-3 pt-2">
             <button
-              onClick={() => navigate('verify-passport', finalProductId)}
+              onClick={() => {
+                setActiveProductId(finalProductId);
+                routerNavigate('/verify-passport');
+              }}
               className="flex-1 py-3.5 px-5 rounded-full bg-[#5D634C] text-[#FAF8F5] text-xs font-semibold hover:bg-[#4A4F3C] shadow-xs cursor-pointer"
             >
               View Digital Passport
             </button>
             <button
-              onClick={() => navigate('public-verify', finalProductId)}
+              onClick={() => routerNavigate(`/verify/${finalProductId}`)}
               className="flex-1 py-3.5 px-5 rounded-full bg-[#B38B42] text-white text-xs font-semibold hover:bg-[#967433] shadow-xs cursor-pointer"
             >
               Test Consumer Verification Page
             </button>
             <button
-              onClick={() => navigate('artisan-dashboard')}
+              onClick={() => routerNavigate('/artisan/dashboard')}
               className="flex-1 py-3.5 px-5 rounded-full bg-white border border-[#DCD7CF] text-xs font-semibold text-[#2C2E29] hover:bg-[#E8E4DD] cursor-pointer"
             >
               Dashboard
@@ -706,7 +765,7 @@ export const ProductRegisterWizard: React.FC = () => {
             onClick={() => {
               if (physicalStage !== 'FORM') setPhysicalStage('FORM');
               else if (step > 1) setStep(step - 1);
-              else navigate('artisan-dashboard');
+              else routerNavigate('/artisan/dashboard');
             }}
             className="inline-flex items-center space-x-1.5 text-xs text-[#5D634C] hover:text-[#2C2E29] font-bold uppercase tracking-wider cursor-pointer"
           >
@@ -991,8 +1050,41 @@ export const ProductRegisterWizard: React.FC = () => {
                 Product Benchwork Evidence Photos
               </h2>
               <p className="text-xs text-[#73776A]">
-                Upload additional benchwork and finished craft photos for physical verification.
+                Upload your finished craft photograph and additional benchwork evidence for PostgreSQL &amp; ML verification.
               </p>
+            </div>
+
+            {/* Real Primary Product Photo Upload + Preview */}
+            <div className="p-4 rounded-2xl bg-[#FAF8F5] border border-[#DCD7CF] flex flex-col sm:flex-row items-center gap-4">
+              <div className="w-24 h-24 rounded-xl overflow-hidden bg-[#E8E4DD] border border-[#DCD7CF] shrink-0">
+                <SafeImage
+                  src={evidenceList[0]?.url}
+                  alt="Primary Craft Photo"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <div className="flex-1 space-y-2 text-center sm:text-left">
+                <div className="text-xs font-bold text-[#2C2E29]">
+                  {evidenceList[0]?.label || 'Primary Product Photo'}
+                </div>
+                <p className="text-[11px] text-[#73776A]">
+                  This photograph is saved as the official registered product image on the digital passport.
+                </p>
+                <label className="inline-flex items-center space-x-2 px-4 py-2 rounded-full bg-[#5D634C] text-white text-xs font-semibold hover:bg-[#4A4F3C] cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload Product Photo</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) handleUploadPrimaryProductPhoto(file);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">

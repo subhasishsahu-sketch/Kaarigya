@@ -30,9 +30,7 @@ import { NationalAdminDashboard } from '../../components/admin/NationalAdminDash
 // Helper component to pass the initial product ID to PublicVerificationPage if any
 const PublicVerificationWrapper = () => {
   const { productId } = useParams<{ productId: string }>();
-  const { activeProductId } = useApp();
-  const targetId = productId || activeProductId;
-  return <PublicVerificationPage initialProductId={targetId} onBack={() => window.history.back()} />;
+  return <PublicVerificationPage initialProductId={productId} onBack={() => window.history.back()} />;
 };
 
 export const AppRouter: React.FC = () => {
