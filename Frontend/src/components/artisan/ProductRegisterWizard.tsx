@@ -64,44 +64,25 @@ export const ProductRegisterWizard: React.FC = () => {
   const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
 
   // Form State
-  const [name, setName] = useState<string>('Peacock Garden Appliqué Pillow Cover');
-  const [craftCategory, setCraftCategory] = useState<string>('Appliqué & Needlework');
-  const [productType, setProductType] = useState<string>('Home Decor Cushion Cover');
-  const [description, setDescription] = useState<string>('Handcrafted Pipli needlework cushion cover with hand-cut floral petals and convex glass mirror work.');
+  const [name, setName] = useState<string>('');
+  const [craftCategory, setCraftCategory] = useState<string>('');
+  const [productType, setProductType] = useState<string>('');
+  const [description, setDescription] = useState<string>('');
   
   // Craft Making Process Video State ("Show Your Craft")
   const [processVideoUrl, setProcessVideoUrl] = useState<string | null>(null);
   const [processVideoDuration, setProcessVideoDuration] = useState<number | null>(null);
   
   // Materials & Techniques
-  const [selectedMaterials, setSelectedMaterials] = useState<string[]>([
-    'Organic Handspun Khadi Cotton',
-    'Traditional Shisha (Glass Mirrors)',
-    'Natural Madder Root Dye'
-  ]);
+  const [selectedMaterials, setSelectedMaterials] = useState<string[]>([]);
   
-  const [selectedTechnique, setSelectedTechnique] = useState<string>('Traditional Bakhia & Taropa Needlework');
-  const [productionDuration, setProductionDuration] = useState<string>('2 Days (16 Craft Hours)');
-  const [retailPrice, setRetailPrice] = useState<number>(3200);
+  const [selectedTechnique, setSelectedTechnique] = useState<string>('');
+  const [productionDuration, setProductionDuration] = useState<string>('');
+  const [retailPrice, setRetailPrice] = useState<string>('');
 
   // Location State
-  const [creationLocation, setCreationLocation] = useState<CreationLocation | undefined>({
-    latitude: 19.9850,
-    longitude: 85.8340,
-    accuracy: 18,
-    timestamp: "19 Aug 2026, 10:42 AM",
-    address: `${currentArtisan.location}, ${currentArtisan.state}`,
-    isSimulated: true
-  });
-
-  const [publicLocation, setPublicLocation] = useState<PublicLocation | undefined>({
-    city: "Pipli",
-    district: "Puri",
-    state: "Odisha",
-    country: "India",
-    approximateArea: `${currentArtisan.location}, ${currentArtisan.state}`,
-    clusterName: "Pipli Appliqué Cluster"
-  });
+  const [creationLocation, setCreationLocation] = useState<CreationLocation | undefined>(undefined);
+  const [publicLocation, setPublicLocation] = useState<PublicLocation | undefined>(undefined);
 
   // Physical Verification Scanner & Capture States
   const [scannedQrId, setScannedQrId] = useState<string | null>(null);
@@ -151,19 +132,43 @@ export const ProductRegisterWizard: React.FC = () => {
     }
   ]);
 
-  const availableMaterials = [
-    'Organic Handspun Khadi Cotton',
-    'Pure Mulberry Silk',
-    'Tussar Wild Silk',
-    'Traditional Shisha (Glass Mirrors)',
-    'Natural Madder Root Dye',
-    'Natural Indigo Dye',
-    'Brass / Bell Metal Alloy',
-    'Wrightia Tinctoria Wood',
-    'Vegetable Lacquer Resin',
-    'Terracotta Clay',
-    'Natural Jute Fiber',
-    'Pure Silver Zari'
+  const materialGroups: Array<{ category: string; items: string[] }> = [
+    {
+      category: 'Textiles & Yarns',
+      items: [
+        'Handspun Cotton / Khadi',
+        'Pure Silk (Mulberry / Tussar / Muga)',
+        'Handspun Wool / Pashmina',
+        'Natural Jute / Hemp / Linen'
+      ]
+    },
+    {
+      category: 'Dyes & Pigments',
+      items: [
+        'Natural Plant & Mineral Dyes',
+        'Organic Stone & Earth Pigments'
+      ]
+    },
+    {
+      category: 'Metals & Embellishments',
+      items: [
+        'Brass, Bronze & Bell Metal',
+        'Pure Silver / Copper',
+        'Zari / Metallic Thread',
+        'Glass Mirrors (Shisha) & Beads'
+      ]
+    },
+    {
+      category: 'Wood, Clay, Stone & Fibres',
+      items: [
+        'Seasoned Hardwood (Teak / Rosewood / Ivory Wood)',
+        'Natural Lacquer & Tree Resin',
+        'Terracotta & Natural Clay',
+        'Carved Stone / Marble',
+        'Bamboo, Cane & Natural Grass',
+        'Vegetable-Tanned Leather'
+      ]
+    }
   ];
 
   const toggleMaterial = (mat: string) => {
@@ -296,8 +301,8 @@ export const ProductRegisterWizard: React.FC = () => {
         description,
         materials: selectedMaterials.map(m => ({ name: m, percentage: 100 })),
         technique: selectedTechnique,
-        originState: currentArtisan.state || 'Odisha',
-        originDistrict: currentArtisan.district || 'Puri',
+        originState: publicLocation?.state || currentArtisan.state || 'Odisha',
+        originDistrict: publicLocation?.district || currentArtisan.district || 'Puri',
         evidence: evidenceList.map((ev, idx) => ({
           evidenceType: idx === 0 ? 'PRIMARY_IMAGE' : 'WORKSHOP_PHOTO',
           label: ev.label,
@@ -504,7 +509,7 @@ export const ProductRegisterWizard: React.FC = () => {
     }
     setCapturedRoiImage(roiUrl);
     setRoiCaptureSuccess(true);
-    showNotification('Both QR and ROI verified — registering in database with 2048-bit RSA signature...', 'success');
+    showNotification('Both QR and ROI verified — registering in database with SHA-256 manifest...', 'success');
     await handleFinalizeDatabaseRegistration(roiUrl);
   };
 
@@ -524,9 +529,10 @@ export const ProductRegisterWizard: React.FC = () => {
   const handleFinalizeDatabaseRegistration = async (overrideRoiUrl?: string) => {
     setIsRegistering(true);
     try {
-      const artisanCompensation = Math.round(retailPrice * 0.65);
-      const cooperativeShare = Math.round(retailPrice * 0.15);
-      const rawMaterialsLogistics = retailPrice - artisanCompensation - cooperativeShare;
+      const numericRetailPrice = Number(retailPrice) || 0;
+      const artisanCompensation = Math.round(numericRetailPrice * 0.65);
+      const cooperativeShare = Math.round(numericRetailPrice * 0.15);
+      const rawMaterialsLogistics = numericRetailPrice - artisanCompensation - cooperativeShare;
 
       const finalProductId = registeredBackendProduct?.productId;
       const primaryImg = evidenceList[0]?.url || 'https://images.unsplash.com/photo-1606744824163-985d376605aa?auto=format&fit=crop&w=800&q=80';
@@ -552,10 +558,10 @@ export const ProductRegisterWizard: React.FC = () => {
           productType,
           description,
           materials: selectedMaterials,
-          techniques: [selectedTechnique],
+          techniques: selectedTechnique ? [selectedTechnique] : [],
           productionDuration,
           price: {
-            retail: retailPrice,
+            retail: numericRetailPrice,
             artisanCompensation,
             cooperativeShare,
             rawMaterialsLogistics,
@@ -576,7 +582,7 @@ export const ProductRegisterWizard: React.FC = () => {
 
       setCreatedPassport(newPass);
       setPhysicalStage('COMPLETE');
-      showNotification(`✓ Product [${finalProductId}] fully registered in database & RSA 2048-bit Digital Signature issued!`, 'success');
+      showNotification(`✓ Product [${finalProductId}] fully registered in database & SHA-256 Verified Manifest issued!`, 'success');
     } catch (err: any) {
       console.error("Final registration error:", err);
       showNotification('Error committing final registration to database.', 'error');
@@ -709,7 +715,7 @@ export const ProductRegisterWizard: React.FC = () => {
                 <span>Physical ROI Captured</span>
               </div>
               <p className="text-[11px] text-[#73776A]">
-                Microstructure ROI texture bound to product identity and signed with 2048-bit RSA key.
+                Microstructure ROI texture bound to product identity with SHA-256 verified manifest.
               </p>
             </div>
           </div>
@@ -810,7 +816,7 @@ export const ProductRegisterWizard: React.FC = () => {
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Sacred Lotus Pipli Appliqué Tapestry"
+                placeholder="e.g., Peacock Garden Appliqué Pillow Cover"
                 className="w-full p-3.5 text-sm bg-[#FAF8F5] border border-[#DCD7CF] rounded-2xl text-[#2C2E29] focus:outline-none focus:ring-1 focus:ring-[#5D634C]"
               />
             </div>
@@ -822,13 +828,17 @@ export const ProductRegisterWizard: React.FC = () => {
               <select
                 value={craftCategory}
                 onChange={(e) => setCraftCategory(e.target.value)}
-                className="w-full p-3.5 text-sm bg-[#FAF8F5] border border-[#DCD7CF] rounded-2xl text-[#2C2E29] focus:outline-none focus:ring-1 focus:ring-[#5D634C]"
+                className={`w-full p-3.5 text-sm bg-[#FAF8F5] border border-[#DCD7CF] rounded-2xl focus:outline-none focus:ring-1 focus:ring-[#5D634C] ${craftCategory ? 'text-[#2C2E29]' : 'text-[#73776A]'}`}
               >
-                <option value="Appliqué & Needlework">Appliqué & Needlework (Pipli Chandua)</option>
-                <option value="Metalwork & Lost-Wax">Metalwork & Lost-Wax Casting (Dhokra)</option>
-                <option value="Handloom & Silk">Handloom & Silk Ikat (Sambalpuri Bandha)</option>
-                <option value="Woodcraft & Lacquer">Woodcraft & Natural Lacquer (Channapatna)</option>
-                <option value="Folk Painting">Folk Painting & Inks (Madhubani / Pattachitra)</option>
+                <option value="" disabled>e.g., Appliqué &amp; Needlework (Select Craft Category)</option>
+                <option value="Handloom & Woven Textiles">Handloom & Woven Textiles</option>
+                <option value="Handcrafted Jewellery & Filigree">Handcrafted Jewellery & Filigree</option>
+                <option value="Pottery, Terracotta & Ceramics">Pottery, Terracotta & Ceramics</option>
+                <option value="Woodcraft & Natural Lacquer">Woodcraft & Natural Lacquer</option>
+                <option value="Folk & Traditional Painting">Folk & Traditional Painting</option>
+                <option value="Other Traditional Craft">Other Traditional Craft</option>
+                <option value="Stone & Marble Carving">Stone & Marble Carving</option>
+                <option value="other">Other</option>
               </select>
             </div>
 
@@ -840,6 +850,7 @@ export const ProductRegisterWizard: React.FC = () => {
                 type="text"
                 value={productType}
                 onChange={(e) => setProductType(e.target.value)}
+                placeholder="e.g., Home Decor Cushion Cover"
                 className="w-full p-3.5 text-sm bg-[#FAF8F5] border border-[#DCD7CF] rounded-2xl text-[#2C2E29] focus:outline-none focus:ring-1 focus:ring-[#5D634C]"
               />
             </div>
@@ -852,6 +863,7 @@ export const ProductRegisterWizard: React.FC = () => {
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
+                placeholder="e.g., Handcrafted Pipli needlework cushion cover with hand-cut floral petals and convex glass mirror work."
                 className="w-full p-3.5 text-sm bg-[#FAF8F5] border border-[#DCD7CF] rounded-2xl text-[#2C2E29] focus:outline-none focus:ring-1 focus:ring-[#5D634C]"
               />
             </div>
@@ -880,28 +892,37 @@ export const ProductRegisterWizard: React.FC = () => {
           </div>
 
           <div className="space-y-4">
-            <div className="space-y-2">
-              <label className="text-xs font-bold uppercase tracking-wider text-[#73776A]">
+            <div className="space-y-4">
+              <label className="text-xs font-bold uppercase tracking-wider text-[#73776A] block">
                 Select Raw Materials
               </label>
-              <div className="flex flex-wrap gap-2">
-                {availableMaterials.map((mat) => {
-                  const isSelected = selectedMaterials.includes(mat);
-                  return (
-                    <button
-                      key={mat}
-                      type="button"
-                      onClick={() => toggleMaterial(mat)}
-                      className={`px-3.5 py-2 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#5D634C] text-white shadow-xs'
-                          : 'bg-[#FAF8F5] text-[#73776A] border border-[#DCD7CF] hover:bg-[#E8E4DD]'
-                      }`}
-                    >
-                      {isSelected ? '✓ ' : '+ '}{mat}
-                    </button>
-                  );
-                })}
+              <div className="space-y-4">
+                {materialGroups.map((group) => (
+                  <div key={group.category} className="space-y-2">
+                    <div className="text-[11px] font-bold text-[#5D634C] uppercase tracking-wider">
+                      {group.category}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {group.items.map((mat) => {
+                        const isSelected = selectedMaterials.includes(mat);
+                        return (
+                          <button
+                            key={mat}
+                            type="button"
+                            onClick={() => toggleMaterial(mat)}
+                            className={`px-3.5 py-2 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#5D634C] text-white shadow-xs'
+                                : 'bg-[#FAF8F5] text-[#73776A] border border-[#DCD7CF] hover:bg-[#E8E4DD]'
+                            }`}
+                          >
+                            {isSelected ? '✓ ' : '+ '}{mat}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
 
@@ -913,6 +934,7 @@ export const ProductRegisterWizard: React.FC = () => {
                 type="text"
                 value={selectedTechnique}
                 onChange={(e) => setSelectedTechnique(e.target.value)}
+                placeholder="e.g., Handloom Weaving, Lost-Wax Casting, Hand Block Printing, Wood Carving"
                 className="w-full p-3.5 text-sm bg-[#FAF8F5] border border-[#DCD7CF] rounded-2xl text-[#2C2E29] focus:outline-none focus:ring-1 focus:ring-[#5D634C]"
               />
             </div>
@@ -949,6 +971,7 @@ export const ProductRegisterWizard: React.FC = () => {
                 type="text"
                 value={productionDuration}
                 onChange={(e) => setProductionDuration(e.target.value)}
+                placeholder="e.g., 2 Days (16 Craft Hours)"
                 className="w-full p-3.5 text-sm bg-[#FAF8F5] border border-[#DCD7CF] rounded-2xl text-[#2C2E29] focus:outline-none focus:ring-1 focus:ring-[#5D634C]"
               />
             </div>
@@ -959,8 +982,10 @@ export const ProductRegisterWizard: React.FC = () => {
               </label>
               <input
                 type="number"
+                min="0"
                 value={retailPrice}
-                onChange={(e) => setRetailPrice(Number(e.target.value))}
+                onChange={(e) => setRetailPrice(e.target.value)}
+                placeholder="e.g., 3200"
                 className="w-full p-3.5 text-sm bg-[#FAF8F5] border border-[#DCD7CF] rounded-2xl text-[#2C2E29] focus:outline-none focus:ring-1 focus:ring-[#5D634C]"
               />
             </div>
@@ -1131,17 +1156,17 @@ export const ProductRegisterWizard: React.FC = () => {
               Initiate Product Registration & Generate 7-Char QR ID
             </h2>
             <p className="text-xs text-[#73776A] mt-1">
-              The product will generate a unique 7-character Product ID and print-ready label. You will then print and paste the label on the physical item, scan the physical QR code, and capture the physical ROI before final database registration and RSA digital signature signing.
+              The product will generate a unique 7-character Product ID and print-ready label. You will then print and paste the label on the physical item, scan the physical QR code, and capture the physical ROI before final database registration and SHA-256 manifest verification.
             </p>
           </div>
 
           <div className="p-5 rounded-2xl bg-[#E8E4DD]/50 border border-[#DCD7CF] space-y-2 text-xs">
             <div className="font-bold text-[#2C2E29]">Product Summary</div>
             <div className="grid grid-cols-2 gap-2 text-[11px] text-[#73776A]">
-              <div><strong className="text-[#2C2E29]">Name:</strong> {name}</div>
-              <div><strong className="text-[#2C2E29]">Category:</strong> {craftCategory}</div>
+              <div><strong className="text-[#2C2E29]">Name:</strong> {name || '—'}</div>
+              <div><strong className="text-[#2C2E29]">Category:</strong> {craftCategory || '—'}</div>
               <div><strong className="text-[#2C2E29]">Artisan:</strong> {currentArtisan.name}</div>
-              <div><strong className="text-[#2C2E29]">Location:</strong> {publicLocation?.approximateArea || "Pipli, Odisha"}</div>
+              <div><strong className="text-[#2C2E29]">Location:</strong> {publicLocation?.approximateArea || creationLocation?.address || 'Not recorded'}</div>
             </div>
           </div>
 
@@ -1402,7 +1427,7 @@ export const ProductRegisterWizard: React.FC = () => {
 
       {/* CAPTURE_ROI stage removed — merged into SCAN_QR dual-scan above */}
 
-      {/* SUB-STAGE: FINAL COMMIT & RSA SIGNATURE */}
+      {/* SUB-STAGE: FINAL COMMIT & SHA-256 MANIFEST */}
       {step === 7 && physicalStage === 'PERSIST' && registeredBackendProduct && (
         <div className="bg-white border border-black/[0.03] rounded-[32px] p-6 sm:p-8 space-y-6 craft-shadow-subtle animate-fade-in text-center">
           <div className="w-16 h-16 rounded-full bg-[#5D634C]/15 text-[#5D634C] flex items-center justify-center mx-auto">
@@ -1411,13 +1436,13 @@ export const ProductRegisterWizard: React.FC = () => {
 
           <div className="space-y-2">
             <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#5D634C] block">
-              Cryptographic Signing & Database Persistence
+              Cryptographic Hashing & Database Persistence
             </span>
             <h2 className="font-serif italic text-2xl font-bold text-[#2C2E29]">
               Registering Product in Database...
             </h2>
             <p className="text-xs text-[#73776A] max-w-lg mx-auto">
-              Physical QR scan and physical ROI capture verified. Generating canonical record, creating 2048-bit RSA digital signature, and writing product to database.
+              Physical QR scan and physical ROI capture verified. Generating canonical record, computing SHA-256 verified manifest hash, and writing product to database.
             </p>
           </div>
         </div>

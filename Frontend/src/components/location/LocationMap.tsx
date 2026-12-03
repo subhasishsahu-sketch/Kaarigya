@@ -1,8 +1,8 @@
-import React from 'react';
-import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
+import React, { useEffect, useRef } from 'react';
+import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Shield, Navigation, Compass } from 'lucide-react';
+import { Shield, Navigation, Compass, MapPin } from 'lucide-react';
 import { CreationLocation, PublicLocation } from '../../types';
 
 // Fix Leaflet's default marker icon path issue in Vite
@@ -40,6 +40,28 @@ const customPinIcon = L.divIcon({
   popupAnchor: [0, -36],
 });
 
+interface MapViewUpdaterProps {
+  center: [number, number];
+  zoom: number;
+}
+
+/** Keeps the Leaflet viewport centered on the live GPS coordinates as they resolve or move. */
+const MapViewUpdater: React.FC<MapViewUpdaterProps> = ({ center, zoom }) => {
+  const map = useMap();
+  const hasInitializedRef = useRef(false);
+
+  useEffect(() => {
+    if (!hasInitializedRef.current) {
+      hasInitializedRef.current = true;
+      map.setView(center, zoom, { animate: false });
+      return;
+    }
+    map.flyTo(center, zoom, { animate: true, duration: 0.8 });
+  }, [map, center[0], center[1], zoom]);
+
+  return null;
+};
+
 interface LocationMapProps {
   location?: CreationLocation;
   publicLocation?: PublicLocation;
@@ -47,6 +69,9 @@ interface LocationMapProps {
   clusterName?: string;
   isBuyerFacing?: boolean;
   className?: string;
+  locationName?: string;
+  heightClass?: string;
+  mode?: string;
 }
 
 export const LocationMap: React.FC<LocationMapProps> = ({
@@ -55,62 +80,92 @@ export const LocationMap: React.FC<LocationMapProps> = ({
   artisanName,
   clusterName,
   isBuyerFacing = false,
-  className = ""
+  className = "",
+  locationName,
+  heightClass = "h-56 sm:h-64"
 }) => {
-  const displayCity = publicLocation?.city || "Pipli";
-  const displayState = publicLocation?.state || "Odisha";
-  const displayArea = publicLocation?.approximateArea || `${displayCity} Craft Cluster, ${displayState}`;
-  const accuracyMeters = location?.accuracy || 18;
-  const timestamp = location?.timestamp || "19 Aug 2026, 10:42 AM";
+  const hasCoordinates =
+    typeof location?.latitude === 'number' &&
+    Number.isFinite(location.latitude) &&
+    typeof location?.longitude === 'number' &&
+    Number.isFinite(location.longitude);
 
-  // Coordinates: Pipli Craft Village, Puri District, Odisha (approx 20.1167° N, 85.8283° E)
-  const exactLat = location?.latitude || 20.1167;
-  const exactLng = location?.longitude || 85.8283;
+  const displayCity = publicLocation?.city || "";
+  const displayState = publicLocation?.state || "";
+  const cityState = [displayCity, displayState].filter(Boolean).join(', ');
+  const displayArea =
+    publicLocation?.approximateArea ||
+    cityState ||
+    locationName ||
+    location?.address ||
+    (hasCoordinates
+      ? `${location!.latitude.toFixed(5)}°, ${location!.longitude.toFixed(5)}°`
+      : "Awaiting live GPS location");
+
+  const accuracyMeters = location?.accuracy;
+  const timestamp = location?.timestamp;
+  const zoom = isBuyerFacing ? 13 : 15;
+
+  const exactLat = hasCoordinates ? location!.latitude : null;
+  const exactLng = hasCoordinates ? location!.longitude : null;
 
   // Buyer-facing privacy offset for cluster-level representation
-  const mapCenterLat = isBuyerFacing ? exactLat + 0.003 : exactLat;
-  const mapCenterLng = isBuyerFacing ? exactLng - 0.003 : exactLng;
-  const markerLat = isBuyerFacing ? exactLat + 0.003 : exactLat;
-  const markerLng = isBuyerFacing ? exactLng - 0.003 : exactLng;
+  const mapCenterLat = exactLat !== null ? (isBuyerFacing ? exactLat + 0.003 : exactLat) : null;
+  const mapCenterLng = exactLng !== null ? (isBuyerFacing ? exactLng - 0.003 : exactLng) : null;
 
   return (
     <div className={`relative overflow-hidden rounded-2xl border border-[#DCD7CF] bg-[#FAF8F5] ${className}`}>
-      
       {/* React Leaflet + OpenStreetMap Canvas */}
-      <div className="relative h-56 sm:h-64 w-full z-0">
-        <MapContainer
-          center={[mapCenterLat, mapCenterLng]}
-          zoom={isBuyerFacing ? 13 : 15}
-          scrollWheelZoom={false}
-          style={{ width: '100%', height: '100%', borderRadius: '1rem' }}
-          className="z-0"
-        >
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-            url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
-          <Marker position={[markerLat, markerLng]} icon={customPinIcon}>
-            <Popup className="font-sans">
-              <div className="p-1 space-y-1 text-center">
-                <div className="font-bold text-xs text-[#2C2E29]">
-                  {clusterName || displayArea}
+      <div className={`relative ${heightClass} w-full z-0`}>
+        {mapCenterLat !== null && mapCenterLng !== null ? (
+          <MapContainer
+            center={[mapCenterLat, mapCenterLng]}
+            zoom={zoom}
+            scrollWheelZoom={false}
+            style={{ width: '100%', height: '100%', borderRadius: '1rem' }}
+            className="z-0"
+          >
+            <MapViewUpdater center={[mapCenterLat, mapCenterLng]} zoom={zoom} />
+            <TileLayer
+              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+              url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            />
+            <Marker position={[mapCenterLat, mapCenterLng]} icon={customPinIcon}>
+              <Popup className="font-sans">
+                <div className="p-1 space-y-1 text-center">
+                  <div className="font-bold text-xs text-[#2C2E29]">
+                    {clusterName || displayArea}
+                  </div>
+                  <div className="text-[10px] text-[#73776A]">
+                    {isBuyerFacing
+                      ? "Certified Origin Cluster (Privacy Protected)"
+                      : `Maker: ${artisanName || "Artisan"}`}
+                  </div>
+                  {!isBuyerFacing && exactLat !== null && exactLng !== null && (
+                    <div className="text-[10px] font-mono text-[#5D634C]">
+                      {exactLat.toFixed(5)}°, {exactLng.toFixed(5)}°
+                    </div>
+                  )}
                 </div>
-                <div className="text-[10px] text-[#73776A]">
-                  {isBuyerFacing ? "Certified Origin Cluster (Privacy Protected)" : `Maker: ${artisanName || "Master Artisan"}`}
-                </div>
-              </div>
-            </Popup>
-          </Marker>
-        </MapContainer>
+              </Popup>
+            </Marker>
+          </MapContainer>
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center text-center px-4 text-[#73776A] space-y-2">
+            <MapPin className="w-7 h-7 text-[#5D634C]/60" />
+            <div className="text-xs font-semibold text-[#2C2E29]">{displayArea}</div>
+            <div className="text-[11px]">Enable device GPS to view live map coordinates.</div>
+          </div>
+        )}
 
         {/* GI Cluster Zone Badge */}
         <div className="absolute top-3 right-3 z-[1000] px-2.5 py-1 bg-white/95 backdrop-blur-xs rounded-full border border-[#DCD7CF] shadow-xs flex items-center space-x-1.5 text-[10px] font-mono text-[#73776A]">
           <Compass className="w-3.5 h-3.5 text-[#5D634C]" />
-          <span>GI CLUSTER ZONE</span>
+          <span>{isBuyerFacing ? 'GI CLUSTER ZONE' : 'LIVE GPS MAP'}</span>
         </div>
 
         {/* Accuracy Tag (internal view only) */}
-        {!isBuyerFacing && (
+        {!isBuyerFacing && accuracyMeters !== undefined && (
           <div className="absolute bottom-3 left-3 z-[1000] px-3 py-1 bg-white/95 backdrop-blur-xs rounded-full border border-[#DCD7CF] shadow-xs flex items-center space-x-1.5 text-[10px] text-[#2C2E29]">
             <Navigation className="w-3.5 h-3.5 text-[#5D634C]" />
             <span>Accuracy: <strong>±{accuracyMeters}m</strong></span>
@@ -120,17 +175,26 @@ export const LocationMap: React.FC<LocationMapProps> = ({
 
       {/* Map Footer Info */}
       <div className="p-3.5 sm:p-4 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-t border-[#E8E4DD]">
-        <div className="space-y-0.5">
+        <div className="space-y-0.5 min-w-0">
           <div className="flex items-center space-x-1.5">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#BC8E6D]">
               {isBuyerFacing ? "Certified Origin Cluster" : "Recorded Creation Location"}
             </span>
-            <span className="inline-block w-1 h-1 rounded-full bg-[#73776A]"></span>
-            <span className="text-[10px] text-[#73776A] font-mono">{timestamp}</span>
+            {timestamp && (
+              <>
+                <span className="inline-block w-1 h-1 rounded-full bg-[#73776A]"></span>
+                <span className="text-[10px] text-[#73776A] font-mono">{timestamp}</span>
+              </>
+            )}
           </div>
-          <p className="text-xs font-bold text-[#2C2E29]">
+          <p className="text-xs font-bold text-[#2C2E29] truncate">
             {displayArea}
           </p>
+          {!isBuyerFacing && exactLat !== null && exactLng !== null && (
+            <p className="text-[11px] font-mono text-[#73776A]">
+              {exactLat.toFixed(5)}°, {exactLng.toFixed(5)}°
+            </p>
+          )}
         </div>
 
         <div className="flex items-center space-x-1 text-[11px] text-[#5D634C] font-medium bg-[#5D634C]/10 px-2.5 py-1 rounded-full border border-[#5D634C]/20 shrink-0 self-start sm:self-auto">
@@ -138,7 +202,6 @@ export const LocationMap: React.FC<LocationMapProps> = ({
           <span>{isBuyerFacing ? "Approximate Area (Privacy Protected)" : "Exact Coordinates Verified"}</span>
         </div>
       </div>
-
     </div>
   );
 };
